@@ -1,4 +1,4 @@
-import sys, pathlib
+import sys, pathlib, json
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 import os, tempfile, threading, secrets, io
@@ -21,6 +21,14 @@ with db:
         (generate_password_hash(pw),),
     )
     db.execute("insert into customers values(1,1,'Alex','9999999999','Delhi','')")
+    db.execute(
+        "insert into archive(b,source_id,customer,invoice,status,payload) values(1,8,'Alex','INV-08','historical',?)",
+        (json.dumps({"saiko_customer_id": 1, "external_payload": {
+            "date": "2026-09-23", "status": "paid", "currency_code": "INR",
+            "total": 125, "balance": 0, "line_items": [
+                {"name": "Coffee", "quantity": 1, "unit": "kg", "item_total": 125}
+            ]}}),),
+    )
     for k in ["green", "roasted", "instant"]:
         db.execute(
             "insert into products(b,name,kind,unit,price,stock,minimum) values(1,?,?,'kg',12500,20000,1000)",
@@ -52,6 +60,11 @@ with sync_playwright() as w:
     ]:
         p.click("#menu")
         p.locator("nav").get_by_text(t, exact=True).click()
+        if t == "Customers":
+            assert p.get_by_text("Imported invoice INV-08").is_visible()
+        if t == "Billing":
+            p.get_by_text("Invoice items (1)").click()
+            assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t
     p.select_option("[name=src]", "1")
     p.select_option("[name=dest]", "2")

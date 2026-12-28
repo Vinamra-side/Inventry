@@ -949,10 +949,21 @@ def dashboard():
         context.update(
             customers=scoped("select * from customers where b=? order by name"),
             entries=scoped("select * from entries where b=? order by id desc"),
-            archive=scoped(
-                "select id,source_id,customer,invoice,status from archive where b=?"
-            ),
         )
+        if tab in ("customers", "billing"):
+            history = []
+            for row in scoped(
+                "select id,source_id,customer,invoice,status,payload from archive where b=? order by source_id desc"
+            ):
+                record = json.loads(row["payload"])
+                invoice = record.get("external_payload")
+                history.append(dict(
+                    id=row["id"], source=row["source_id"], customer=row["customer"],
+                    number=row["invoice"], status=row["status"],
+                    customer_id=record.get("saiko_customer_id"),
+                    bill=invoice if isinstance(invoice, dict) else {},
+                ))
+            context["archive"] = history
     if tab == "reports":
         days = request.args.get("days", 30, type=int)
         require_period = days in (7, 30, 90, 182, 365)

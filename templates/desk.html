@@ -88,6 +88,9 @@
 <details><summary>＋ Register customer</summary>{% call form('customer') %}{{inp('name','Name')}}{{inp('phone','Phone','tel')}}{{inp('address','Address')}}{{inp('taxid','Tax ID','text','',false)}}<label><input type="checkbox" name="shared" value="yes"> Confirm shared phone</label><button>Register</button>{% endcall %}</details>
 <input aria-label="Search {{tab}}" id="search" placeholder="Find by ID, phone or name" type="search">
 {% for c in customers %}<article data-search><small>{{cid(c.id)}} · {{c.phone}}</small><h2>{{c.name}}</h2><p>{{c.address}}</p><a href="/?tab=orders&customer={{c.id}}">＋ New order</a>
+{% for a in archive if a.customer_id==c.id %}
+<p><a href="/?tab=billing#legacy-{{a.id}}">Imported invoice {{a.number or a.source}}</a> · {{a.bill.date}} · {{a.bill.status}}</p>
+{% endfor %}
 {% for o in orders if o.customer==c.id %}<p><a href="/?tab=orders#o{{o.id}}">Order #{{o.id}}</a> · {{o.stage}} · <a href="/?tab=orders&customer={{c.id}}&repeat={{o.id}}">Repeat items</a></p>{% endfor %}
 {% for i in bills if i.customer==c.id %}<p>{{pdf(i)}} · balance {{i.due_now|money}} {% for e in entries if e.invoice==i.id %} · <a href="/pdf/{{i.id}}/{{e.id}}">{{e.kind}} {{e.amount|money}}</a>{% endfor %}</p>{% endfor %}</article>{% else %}<p>Register your first customer above.</p>{% endfor %}
 {% elif tab=='orders' %}
@@ -129,7 +132,22 @@
 {% if i.due_now>0 %}<details><summary>Payment reminder</summary><p>Hello {{i.name}}, the outstanding balance for {{billno(i)}} is INR {{i.due_now|money}}, due {{i.due}}. Please share the payment reference once paid.</p></details>{% endif %}
 {% for e in entries if e.invoice==i.id %}<p><a href="/pdf/{{i.id}}/{{e.id}}" target="_blank">{{e.kind|title}} #{{e.id}} ↗</a> · {{e.amount|money}} · {{e.ref}} · {{e.created}}</p>{% endfor %}
 {% if g.manage or i.due_now>0 %}{% call form('entry',i.id) %}<select name="kind">{% if i.due_now>0 %}<option value="payment">Receive payment</option>{% endif %}{% if g.manage %}{% if i.due_now<0 %}<option value="refund">Record refund</option>{% endif %}<option value="credit">Credit note</option>{% endif %}</select>{{inp('amount','Amount INR','number')}}{{inp('ref','Unique reference or reason')}}<button>Post entry</button>{% endcall %}{% endif %}</article>{% endfor %}
-{% if archive %}<details><summary>Imported order archive</summary>{% for a in archive %}<p><a href="/archive/{{a.id}}">#{{a.source_id}} · {{a.invoice or ''}} · {{a.customer}} · {{a.status}}</a></p>{% endfor %}</details>{% endif %}
+{% if archive %}
+<h2>Imported order archive ({{archive|length}})</h2>
+<p>Historical amounts and statuses are shown as recorded. These invoices are excluded from live balances and dispatch.</p>
+{% for a in archive %}
+<article data-search id="legacy-{{a.id}}">
+<small>Order #{{a.source}} · {{a.status|replace('_',' ')}}{% if a.customer_id %} · {{cid(a.customer_id)}}{% endif %}</small>
+<h2>{{a.number or 'Imported order'}} · {{a.customer}}</h2>
+{% if a.bill %}
+<p>{{a.bill.date}} · {{a.bill.status|title}} · Total {{a.bill.currency_code}} {{a.bill.total}} · Recorded balance {{a.bill.balance}}</p>
+{% if a.bill.line_items %}<details><summary>Invoice items ({{a.bill.line_items|length}})</summary>
+{% for line in a.bill.line_items %}<p>{{line.name}} · {{line.quantity}} {{line.unit}} · {{a.bill.currency_code}} {{line.item_total}}</p>{% endfor %}
+</details>{% endif %}
+{% endif %}
+<a href="/archive/{{a.id}}">Download original record (JSON)</a>
+</article>
+{% endfor %}{% endif %}
 {% elif tab=='reports' %}
 {% for n in [7,30,90,182,365] %}<a class="period" {% if n==days %}aria-current="true"{% endif %} href="/?tab=reports&days={{n}}">{{n}} days</a>{% endfor %}
 <article><h2>Invoices issued · last {{days}} days</h2><table><tr><th>Franchise</th><th>Count</th><th>Total after credits</th><th>Balance</th></tr>{% for r in summary %}<tr><td>{{r.name}}</td><td>{{r['count']}}</td><td>{{r.sales|money}}</td><td>{{r.balance|money}}</td></tr>{% endfor %}</table></article>

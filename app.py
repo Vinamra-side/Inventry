@@ -1,561 +1,921 @@
-import json
-import os
-import secrets
-from urllib.parse import urlsplit
+"""Saiko local franchise workspace. Quantities in thousandths, money in paise."""
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_from_directory, session, url_for
-from werkzeug.middleware.proxy_fix import ProxyFix
-from auth import LoginRateLimitError, admin_required, authenticate, create_user, ensure_bootstrap_admin, get_seat_status, list_app_users, login_required, set_user_active
-
-import db
-from config import Config
-from licensing_integration import bp as licensing_integration_blueprint
-from zoho_service import (
-    ZohoAPIError,
-    ZohoConfigurationError,
-    ZohoInvoiceError,
-    import_invoice,
-    fetch_invoice,
-    list_invoices,
-    verify_webhook_secret,
+import io, os, sqlite3, secrets, time, json, re, hmac
+from pathlib import Path
+from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import wraps
+from flask import (
+    Flask,
+    g,
+    request,
+    session,
+    abort,
+    redirect,
+    render_template,
+    flash,
+    send_file,
 )
-from services import (
-    InsufficientStockError,
-    InvalidQuantityError,
-    LicenseLimitError,
-    NotFoundError,
-    add_bean,
-    archive_zoho_invoice,
-    add_inventory,
-    roast_beans,
-    add_subscriber,
-    cancel_order,
-    create_order,
-    get_license_status,
-    get_insights,
-    is_past_zoho_invoice,
-    list_beans,
-    list_deliveries,
-    list_orders,
-    list_stock_history,
-    list_subscribers,
-    mark_order_delivered,
-    remove_bean,
-    remove_subscriber,
+from werkzeug.security import generate_password_hash, check_password_hash
+from PIL import Image, ImageOps, UnidentifiedImageError
+from blend_recipes import blend_components
+from documents import document
+
+ROOT = Path(__file__).resolve().parent
+HOME = Path(os.environ.get("SAIKO_HOME", ROOT / "instance")).resolve()
+HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+key = HOME / "session.key"
+if not key.exists():
+    with key.open("xb") as f:
+        f.write(secrets.token_bytes(48))
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=key.read_bytes(),
+    MAX_CONTENT_LENGTH=12 * 1024**2,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=os.getenv("HTTPS_ONLY") == "1",
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
 
-def _license_is_active():
+
+def connect():
+    db = sqlite3.connect(HOME / "saiko.sqlite", timeout=10)
+    db.row_factory = sqlite3.Row
+    db.execute("PRAGMA foreign_keys=ON")
+    return db
+
+
+def init():
+    db = connect()
+    db.executescript((ROOT / "schema.sql").read_text())
+    db.close()
+
+
+init()
+
+
+def run(sql, args=()):
+    return g.db.execute(sql, args)
+
+
+def one(sql, args=()):
+    return run(sql, args).fetchone()
+
+
+def rows(sql, args=()):
+    return run(sql, args).fetchall()
+
+
+def local(table, id):
+    queries = {
+        "products": "SELECT * FROM products WHERE id=? AND b=?",
+        "customers": "SELECT * FROM customers WHERE id=? AND b=?",
+        "orders": "SELECT * FROM orders WHERE id=? AND b=?",
+        "batches": "SELECT * FROM batches WHERE id=? AND b=?",
+        "invoices": "SELECT * FROM invoices WHERE id=? AND b=?",
+        "balances": "SELECT * FROM balances WHERE id=? AND b=?",
+        "entries": "SELECT * FROM entries WHERE id=? AND b=?",
+        "purchases": "SELECT * FROM purchases WHERE id=? AND b=?",
+        "users": "SELECT * FROM users WHERE id=? AND b=?",
+        "archive": "SELECT * FROM archive WHERE id=? AND b=?",
+    }
+    return one(queries[table], (id, g.b)) or abort(404)
+
+
+def require(cond, msg):
+    if not cond:
+        raise ValueError(msg)
+
+
+def field(k, optional=False):
+    v = request.form.get(k, "").strip()
+    require(
+        (optional or v) and len(v) <= 240 and not any(ord(c) < 32 for c in v),
+        "Check " + k,
+    )
+    return v
+
+
+def number(v, factor=100, zero=False):
     try:
-        status = get_license_status()
-        return (bool(status["is_active"]), status["note"]) if status else (True, None)
-    except Exception:
-        # Fail open during a brief database outage rather than locking staff out.
-        return True, None
-
-
-def create_app():
-    app = Flask(__name__)
-    app.config.from_object(Config)
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
-    app.teardown_appcontext(db.close_request_connection)
-
-    @app.context_processor
-    def inject_csrf_token():
-        def csrf_token():
-            token = session.get("csrf_token")
-            if not token:
-                token = secrets.token_urlsafe(32)
-                session["csrf_token"] = token
-            return token
-        return {"csrf_token": csrf_token}
-
-    @app.before_request
-    def protect_post_requests():
-        if request.path.startswith("/api/licensing-integration/") or request.path.startswith("/api/integrations/zoho/"):
-            return None
-        if request.method != "POST":
-            return None
-        expected = session.get("csrf_token", "")
-        supplied = request.form.get("csrf_token", "") or request.headers.get("X-CSRF-Token", "")
-        if not expected or not secrets.compare_digest(expected, supplied):
-            abort(400, description="Invalid or missing security token. Refresh the page and try again.")
-
-    @app.after_request
-    def set_response_headers(response):
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("Referrer-Policy", "same-origin")
-        if request.endpoint == "static" and response.status_code == 200:
-            response.headers["Cache-Control"] = "public, max-age=86400"
-        if request.path.startswith("/api/licensing-integration/") or request.path.startswith("/api/integrations/zoho/"):
-            response.headers["Cache-Control"] = "no-store"
-        return response
-
-    # Vercel functions are ephemeral. Prefer running schema.sql once against
-    # the external PostgreSQL database, then set INIT_SCHEMA=false. Keeping
-    # this opt-in avoids a schema write on every cold start.
-    if os.environ.get("INIT_SCHEMA", "false").lower() == "true":
-        with app.app_context():
-            db.init_schema()
-
-    if os.environ.get("BOOTSTRAP_ADMIN", "false").lower() == "true":
-        ensure_bootstrap_admin()
-    app.register_blueprint(licensing_integration_blueprint)
-    register_routes(app)
-    return app
-
-
-def register_routes(app):
-    @app.before_request
-    def enforce_license():
-        if request.path.startswith("/api/licensing-integration/"):
-            return None
-        if request.endpoint in ("login", "logout", "static", "manifest", "service_worker"):
-            return None
-        is_active, note = _license_is_active()
-        if not is_active:
-            return render_template("license_inactive.html", note=note), 503
-
-    @app.route("/manifest.webmanifest")
-    def manifest():
-        return send_from_directory(app.static_folder, "manifest.webmanifest", mimetype="application/manifest+json")
-
-    @app.route("/service-worker.js")
-    def service_worker():
-        response = send_from_directory(app.static_folder, "service-worker.js", mimetype="application/javascript")
-        response.direct_passthrough = False
-        deployment = os.environ.get("VERCEL_GIT_COMMIT_SHA") or os.environ.get("VERCEL_DEPLOYMENT_ID") or "local"
-        response.set_data(response.get_data(as_text=True) + f"\n// deployment:{deployment}\n")
-        response.headers["Cache-Control"] = "no-cache"
-        response.headers["Service-Worker-Allowed"] = "/"
-        return response
-
-    @app.route("/api/integrations/zoho/invoices", methods=["POST"])
-    def zoho_invoice_webhook():
-        provided_secret = request.headers.get("X-Zoho-Webhook-Secret", "")
-        try:
-            if not verify_webhook_secret(provided_secret):
-                return jsonify({"ok": False, "error": "Unauthorized webhook."}), 401
-
-            payload = request.get_json(silent=True) or request.form.to_dict() or {}
-            invoice_data = payload.get("invoice") if isinstance(payload.get("invoice"), dict) else {}
-            invoice_id = payload.get("invoice_id") or invoice_data.get("invoice_id")
-            order = import_invoice(invoice_id)
-            created = bool(order.get("created_from_external"))
-            return jsonify(
-                {
-                    "ok": True,
-                    "created": created,
-                    "order_id": order["id"],
-                    "message": "Order created from Zoho invoice." if created else "Invoice already imported.",
-                }
-            ), 201 if created else 200
-        except ZohoConfigurationError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 503
-        except ZohoAPIError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 502
-        except (ZohoInvoiceError, InsufficientStockError, InvalidQuantityError, NotFoundError, ValueError) as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 422
-
-    @app.route("/zoho-invoices")
-    @admin_required
-    def zoho_invoices():
-        page = max(1, request.args.get("page", 1, type=int))
-        try:
-            invoices, has_next = list_invoices(page)
-            for invoice in invoices:
-                try:
-                    invoice["historical_eligible"] = is_past_zoho_invoice(invoice)
-                except ValueError:
-                    invoice["historical_eligible"] = False
-            error = None
-        except (ZohoConfigurationError, ZohoAPIError, ZohoInvoiceError) as exc:
-            invoices, has_next, error = [], False, str(exc)
-        response = app.make_response(render_template(
-            "zoho_invoices.html", invoices=invoices, has_next=has_next, page=page, error=error,
-        ))
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
-
-    @app.route("/zoho-invoices/import-queue")
-    @admin_required
-    def zoho_invoice_import_queue():
-        try:
-            invoices, has_next = list_invoices(request.args.get("page", 1, type=int))
-            eligible_ids = []
-            for invoice in invoices:
-                try:
-                    if invoice.get("invoice_id") and is_past_zoho_invoice(invoice):
-                        eligible_ids.append(str(invoice["invoice_id"]))
-                except ValueError:
-                    continue
-            return jsonify({
-                "ok": True,
-                "invoice_ids": eligible_ids,
-                "has_next": has_next,
-            })
-        except ZohoConfigurationError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 503
-        except ZohoAPIError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 502
-        except ZohoInvoiceError as exc:
-            return jsonify({"ok": False, "error": str(exc)}), 422
-
-    @app.route("/zoho-invoices/<invoice_id>")
-    @admin_required
-    def zoho_invoice_detail(invoice_id):
-        try:
-            invoice = fetch_invoice(invoice_id)
-            error = None
-        except (ZohoConfigurationError, ZohoAPIError, ZohoInvoiceError) as exc:
-            invoice, error = None, str(exc)
-        response = app.make_response(render_template(
-            "zoho_invoice_detail.html", invoice=invoice, error=error,
-            invoice_json=json.dumps(invoice, indent=2, ensure_ascii=False) if invoice else None,
-        ))
-        response.headers["Cache-Control"] = "private, no-store"
-        return response
-
-    @app.route("/zoho-invoices/<invoice_id>/import-history", methods=["POST"])
-    @admin_required
-    def zoho_invoice_import_history(invoice_id):
-        try:
-            order = archive_zoho_invoice(fetch_invoice(invoice_id))
-            result = {
-                "ok": True,
-                "created": bool(order["created_from_external"]),
-                "order_id": order["id"],
-            }
-            status = 201 if result["created"] else 200
-        except ZohoConfigurationError as exc:
-            result, status = {"ok": False, "error": str(exc)}, 503
-        except ZohoAPIError as exc:
-            result, status = {"ok": False, "error": str(exc)}, 502
-        except (ZohoInvoiceError, ValueError) as exc:
-            result, status = {"ok": False, "error": str(exc)}, 422
-        if request.accept_mimetypes.best == "application/json":
-            return jsonify(result), status
-        flash(
-            f"Invoice added to Order History as order #{result['order_id']}." if result["ok"]
-            else result["error"],
-            "success" if result["ok"] else "error",
+        n = Decimal(v)
+        require(
+            n.is_finite()
+            and n >= 0
+            and n <= 99999999
+            and len(n.as_tuple().digits) <= 15
+            and n.as_tuple().exponent >= -(len(str(factor)) - 1),
+            "Invalid amount or precision",
         )
-        return redirect(url_for("zoho_invoices", page=max(1, request.form.get("page", 1, type=int))))
+        require(zero or n > 0, "Enter a positive amount")
+        return int(n * factor)
+    except InvalidOperation:
+        raise ValueError("Invalid number") from None
 
-    @app.route("/zoho-invoices/<invoice_id>/import-order", methods=["POST"])
-    @admin_required
-    def zoho_invoice_import_order(invoice_id):
-        try:
-            order = import_invoice(invoice_id)
-            result = {"ok": True, "created": bool(order["created_from_external"]), "order_id": order["id"]}
-            status = 201 if result["created"] else 200
-        except ZohoConfigurationError as exc:
-            result, status = {"ok": False, "error": str(exc)}, 503
-        except ZohoAPIError as exc:
-            result, status = {"ok": False, "error": str(exc)}, 502
-        except (ZohoInvoiceError, InsufficientStockError, InvalidQuantityError, NotFoundError, ValueError) as exc:
-            result, status = {"ok": False, "error": str(exc)}, 422
-        if request.accept_mimetypes.best == "application/json":
-            return jsonify(result), status
-        flash(
-            f"Invoice imported as order #{result['order_id']}." if result["ok"]
-            else result["error"],
-            "success" if result["ok"] else "error",
+
+def qty():
+    return number(field("qty"), 1000)
+
+
+def amount(k="amount", zero=False):
+    return number(field(k), 100, zero)
+
+
+def event(action, b=None):
+    run(
+        "insert into events(b,actor,action) values(?,?,?)",
+        (b or g.b, g.u["name"], action),
+    )
+
+
+def csrf():
+    if "csrf" not in session:
+        session["csrf"] = secrets.token_hex(32)
+    return session["csrf"]
+
+
+app.jinja_env.globals.update(csrf=csrf, nonce=lambda: secrets.token_hex(16))
+app.jinja_env.filters["money"] = lambda n: f"{n / 100:,.2f}"
+app.jinja_env.filters["qty"] = lambda n: f"{n / 1000:.3f}".rstrip("0").rstrip(".")
+
+
+@app.before_request
+def guard():
+    if request.endpoint == "static":
+        return
+    g.db = connect()
+    if request.method == "POST":
+        if not session.get("csrf") or not hmac.compare_digest(
+            session["csrf"].encode(), request.form.get("csrf", "").encode()
+        ):
+            abort(400)
+        run("begin immediate")
+    if request.endpoint == "login":
+        return
+    g.u = one(
+        "select * from users where id=? and active=1 and version=?",
+        (session.get("uid"), session.get("ver")),
+    )
+    if not g.u:
+        return redirect("/login")
+    g.role = g.u["role"]
+    g.b = session.get("branch") if g.role == "owner" else g.u["b"]
+    g.branch = one("select * from branches where id=?", (g.b,)) or abort(403)
+    g.manage = g.role in ("owner", "admin")
+    g.sales = g.manage or g.role == "sales"
+    g.ops = g.manage or g.role == "operations"
+
+
+@app.teardown_request
+def close(error):
+    if "db" in g:
+        g.db.close()
+
+
+@app.after_request
+def headers(r):
+    r.headers.update(
+        {
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'",
+            "Referrer-Policy": "no-referrer",
+        }
+    )
+    return r
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        ip = request.remote_addr
+        now = int(time.time())
+        run("delete from attempts where ts<?", (now - 600,))
+        if one("select count(*) from attempts where ip=?", (ip,))[0] >= 12:
+            abort(429)
+        u = one(
+            "select * from users where name=? and active=1",
+            (request.form.get("name", ""),),
         )
-        return redirect(url_for("zoho_invoices", page=max(1, request.form.get("page", 1, type=int))))
+        if u and check_password_hash(u["pass"], request.form.get("password", "")):
+            session.clear()
+            session.permanent = True
+            session.update(uid=u["id"], ver=u["version"], branch=u["b"])
+            g.db.commit()
+            return redirect("/")
+        run("insert into attempts values(?,?)", (ip, now))
+        g.db.commit()
+        flash("Sign-in failed")
+    return render_template("login.html")
 
 
-    @app.route("/login", methods=["GET", "POST"])
-    def login():
-        if session.get("user_id"):
-            return redirect(url_for("dashboard"))
-        if request.method == "POST":
+@app.post("/logout")
+def logout():
+    run("update users set version=version+1 where id=?", (g.u["id"],))
+    g.db.commit()
+    session.clear()
+    return redirect("/login")
+
+
+def action(name, roles):
+    def register(fn):
+        @app.post("/do/" + name, endpoint="do_" + name)
+        @wraps(fn)
+        def handler():
+            if g.role not in roles.split():
+                abort(403)
             try:
-                user = authenticate(
-                    request.form.get("username", ""),
-                    request.form.get("password", ""),
-                    request.access_route[0] if request.access_route else request.remote_addr,
-                )
-            except LoginRateLimitError as exc:
-                flash(str(exc), "error")
-                return render_template("login.html"), 429
-            if user:
-                session.clear()
-                session["user_id"] = user["id"]
-                session["username"] = user["username"]
-                session["display_name"] = user["display_name"] or user["username"]
-                session["role"] = user["role"]
-                next_url = request.args.get("next", "")
-                parsed = urlsplit(next_url)
-                if not next_url.startswith("/") or parsed.scheme or parsed.netloc or next_url.startswith("//"):
-                    next_url = url_for("dashboard")
-                return redirect(next_url)
-            flash("Incorrect username or password.", "error")
-        return render_template("login.html")
-
-    @app.route("/logout", methods=["POST"])
-    def logout():
-        session.clear()
-        flash("You have been signed out.", "success")
-        return redirect(url_for("login"))
-
-    @app.route("/")
-    @login_required
-    def dashboard():
-        beans = list_beans()
-        orders = list_orders(limit=200)
-        recent_orders = orders[:3]
-        low_stock_beans = [b for b in beans if float(b["current_stock"]) <= float(b["low_stock_threshold"])]
-        total_kg = sum(float(b["current_stock"]) for b in beans if b["unit"] == "kg")
-        total_litres = sum(float(b["current_stock"]) for b in beans if b["unit"] == "L")
-        pending_orders = sum(1 for order in orders if order["status"] == "pending_delivery")
-        return render_template(
-            "dashboard.html",
-            beans=beans,
-            recent_orders=recent_orders,
-            low_stock_beans=low_stock_beans,
-            total_kg=total_kg,
-            total_litres=total_litres,
-            pending_orders=pending_orders,
-        )
-
-    # ---- Beans -----------------------------------------------------
-
-    @app.route("/beans/new", methods=["GET", "POST"])
-    @login_required
-    def new_bean():
-        if request.method == "POST":
-            try:
-                add_bean(
-                    name=request.form["name"],
-                    unit=request.form.get("unit", "kg"),
-                    low_stock_threshold=float(request.form.get("low_stock_threshold") or 2.0),
-                    item_type=request.form.get("item_type", "coffee_beans"),
-                    bean_type=request.form.get("bean_type") or None,
-                )
-                flash(f"Added {request.form['name']} to the item catalog.", "success")
-                return redirect(url_for("inventory"))
-            except ValueError as exc:
-                flash(str(exc), "error")
-        return render_template("new_bean.html")
-
-    @app.route("/beans/<int:bean_id>/remove", methods=["POST"])
-    @login_required
-    def remove_bean_route(bean_id):
-        try:
-            bean = remove_bean(bean_id)
-            flash(f"Removed {bean['name']} from inventory.", "success")
-        except NotFoundError as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("inventory"))
-
-    # ---- Inventory ---------------------------------------------------
-
-    @app.route("/inventory", methods=["GET", "POST"])
-    @login_required
-    def inventory():
-        beans = list_beans()
-        green_beans = [
-            bean for bean in beans
-            if dict(bean).get("item_type") == "coffee_beans"
-            and dict(bean).get("bean_type") == "green"
-        ]
-        if request.method == "POST":
-            try:
-                quantity = float(request.form["quantity"])
-                bean_id = int(request.form["bean_id"])
-                updated_bean = add_inventory(
-                    bean_id=bean_id,
-                    quantity=quantity,
-                    added_by=request.form.get("added_by") or None,
-                    note=request.form.get("note") or None,
-                )
+                token = field("token")
+                require(bool(re.fullmatch("[0-9a-f]{32}", token)), "Refresh the form")
+                run("insert into requests(token) values(?)", (token,))
+                result = fn()
+                event(name + " " + str(result or ""))
+                g.db.commit()
+                flash(name.replace("_", " ").capitalize() + " saved")
+            except (ValueError, sqlite3.IntegrityError) as exc:
+                g.db.rollback()
                 flash(
-                    f"Added {quantity:g} {updated_bean['unit']} to {updated_bean['name']}. "
-                    f"New stock: {float(updated_bean['current_stock']):g} {updated_bean['unit']}.",
-                    "success",
+                    str(exc)
+                    if isinstance(exc, ValueError)
+                    else "Duplicate submission or conflicting record. Check existing records."
                 )
-            except (InvalidQuantityError, NotFoundError, ValueError) as exc:
-                flash(str(exc), "error")
-            return redirect(url_for("inventory"))
+            return redirect("/?tab=" + TABS.get(request.form.get("tab"), "overview"))
 
-        roasted_beans = [bean for bean in beans if dict(bean).get("item_type") == "coffee_beans" and dict(bean).get("bean_type") == "roasted"]
-        return render_template("inventory.html", beans=beans, green_beans=green_beans, roasted_beans=roasted_beans)
+        return fn
 
-    @app.route("/inventory/roast", methods=["POST"])
-    @login_required
-    def roast_inventory():
+    return register
+
+
+ADMIN = "owner admin"
+OPS = ADMIN + " operations"
+SALES = ADMIN + " sales"
+
+
+@action("branch", "owner")
+def create_branch():
+    return run(
+        "insert into branches(name,state,address,taxid) values(?,?,?,?)",
+        (field("name"), field("state"), field("address"), field("taxid", True)),
+    ).lastrowid
+
+
+@action("switch", "owner")
+def switch():
+    session["branch"] = (
+        one("select id from branches where id=?", (field("id"),)) or abort(404)
+    )[0]
+    return session["branch"]
+
+
+@action("profile", ADMIN)
+def profile():
+    run(
+        "update branches set name=?,state=?,address=?,taxid=? where id=?",
+        (field("name"), field("state"), field("address"), field("taxid", True), g.b),
+    )
+
+
+@action("account", ADMIN)
+def account():
+    role = field("role")
+    if role not in ("sales", "operations") and not (
+        g.role == "owner" and role in ("owner", "admin")
+    ):
+        abort(403)
+    password = field("password")
+    require(len(password) >= 12, "Use at least 12 characters")
+    return run(
+        "insert into users(b,name,pass,role) values(?,?,?,?)",
+        (g.b, field("name"), generate_password_hash(password), role),
+    ).lastrowid
+
+
+@action("toggle", ADMIN)
+def toggle():
+    u = local("users", field("id"))
+    if u["role"] == "owner" or (u["role"] == "admin" and g.role != "owner"):
+        abort(403)
+    run("update users set active=1-active, version=version+1 where id=?", (u["id"],))
+    return u["id"]
+
+
+@action("customer", SALES)
+def customer():
+    phone = re.sub(r"[ ()+-]", "", field("phone"))
+    require(bool(re.fullmatch("[0-9]{7,15}", phone)), "Check phone number")
+    if len(phone) == 12 and phone.startswith("91"):
+        phone = phone[2:]
+    if one("select 1 from customers where b=? and phone=?", (g.b, phone)):
+        require(
+            request.form.get("shared") == "yes",
+            "Phone already registered. Reuse the customer or confirm a shared phone.",
+        )
+    name = field("name")
+    require(
+        not one(
+            "select 1 from customers where b=? and phone=? and lower(name)=lower(?)",
+            (g.b, phone, name),
+        ),
+        "Use existing customer ID",
+    )
+    return run(
+        "insert into customers(b,name,phone,address,taxid) values(?,?,?,?,?)",
+        (g.b, name, phone, field("address"), field("taxid", True)),
+    ).lastrowid
+
+
+@action("product", ADMIN)
+def product():
+    kind = field("kind")
+    require(
+        kind in ("green", "roasted", "instant", "decoction", "herbal", "other"),
+        "Check type",
+    )
+    return run(
+        "insert into products(b,name,kind,unit,price,minimum) values(?,?,?,?,?,?)",
+        (
+            g.b,
+            field("name"),
+            kind,
+            field("unit"),
+            amount("price", True),
+            number(field("minimum"), 1000, True),
+        ),
+    ).lastrowid
+
+
+def move(pid, delta, reason, b=None):
+    b = b or g.b
+    require(
+        run(
+            "update products set stock=stock+? where id=? and b=? and stock+?>=held",
+            (delta, pid, b, delta),
+        ).rowcount,
+        "Not enough unreserved stock",
+    )
+    run(
+        "insert into movements(b,product,qty,reason,actor) values(?,?,?,?,?)",
+        (b, pid, delta, reason, g.u["name"]),
+    )
+
+
+@action("blend", OPS)
+def blend():
+    dest = local("products", field("id"))
+    n = qty()
+    recipe = blend_components(dest["name"], Decimal(n) / 1000)
+    require(
+        recipe and dest["kind"] == "roasted" and dest["unit"] == "kg",
+        "Choose a mapped roasted blend in kg",
+    )
+    ref = secrets.token_hex(6)
+    for name, part in recipe.items():
+        source = one(
+            "select id from products where name=? and kind='roasted' and unit='kg' and b=?",
+            (name, g.b),
+        )
+        require(source, "Missing source " + name)
+        move(source[0], -int(part * 1000), "Blend input " + ref)
+    move(dest["id"], n, "Blend output " + ref)
+    reserve(g.b)
+    return ref
+
+
+def reserve(b, priority=None):
+    for line in rows(
+        """select l.*,p.stock,p.held from lines l join orders o on o.id=l.ord join products p on p.id=l.product
+ where o.b=? and p.b=? and o.stage='waiting' and l.reserved<l.qty order by case when l.ord=? then 0 else 1 end,l.id""",
+        (b, b, priority),
+    ):
+        p = one("select * from products where id=?", (line["product"],))
+        take = min(line["qty"] - line["reserved"], p["stock"] - p["held"])
+        run("update products set held=held+? where id=?", (take, p["id"]))
+        run("update lines set reserved=reserved+? where id=?", (take, line["id"]))
+    run(
+        """update orders set stage='ready' where b=? and stage='waiting' and not exists
+ (select 1 from lines where ord=orders.id and reserved<qty)""",
+        (b,),
+    )
+
+
+@action("stock", OPS)
+def stock():
+    p = local("products", field("id"))
+    kind = field("kind")
+    require(kind in ("receive", "waste", "count"), "Check movement")
+    n = number(field("qty"), 1000, kind == "count")
+    if kind == "count" and not g.manage:
+        abort(403)
+    move(
+        p["id"],
+        n - p["stock"] if kind == "count" else (-n if kind == "waste" else n),
+        kind + " " + field("reason"),
+    )
+    reserve(g.b)
+    return p["id"]
+
+
+@action("purchase", ADMIN)
+def purchase():
+    p = local("products", field("id"))
+    return run(
+        "insert into purchases(b,supplier,product,qty,cost) values(?,?,?,?,?)",
+        (g.b, field("supplier"), p["id"], qty(), amount()),
+    ).lastrowid
+
+
+@action("receive", OPS)
+def receive():
+    po = local("purchases", field("id"))
+    require(not po["received"], "Already received")
+    move(po["product"], po["qty"], "PO " + str(po["id"]))
+    run("update purchases set received=1 where id=?", (po["id"],))
+    reserve(g.b)
+    return po["id"]
+
+
+@action("transfer", "owner")
+def transfer():
+    p = local("products", field("id"))
+    dest = one(
+        "select * from products where b=? and name=? and unit=? and kind=?",
+        (field("to"), p["name"], p["unit"], p["kind"]),
+    )
+    require(dest and dest["b"] != g.b, "Create matching product at destination first")
+    n = qty()
+    move(p["id"], -n, "Transfer to " + str(dest["b"]))
+    move(dest["id"], n, "Transfer from " + str(g.b), dest["b"])
+    reserve(dest["b"])
+    return p["id"]
+
+
+@action("order", SALES)
+def order():
+    c = local("customers", field("customer"))
+    items = request.form.getlist("product")
+    require(0 < len(items) <= 100, "Select up to 100 products")
+    oid = run(
+        "insert into orders(b,customer,stage) values(?,?,'waiting')", (g.b, c["id"])
+    ).lastrowid
+    for pid, q, price in zip(
+        items, request.form.getlist("qty"), request.form.getlist("price"), strict=True
+    ):
+        if not pid:
+            continue
+        p = local("products", pid)
+        rate = number(price) if price else p["price"]
+        n = number(q, 1000)
+        require(
+            rate > 0 and 500 <= rate * n <= 10**16, "Check quantity and selling price"
+        )
+        run(
+            "insert into lines(ord,product,qty,price) values(?,?,?,?)",
+            (oid, p["id"], n, rate),
+        )
+    require(one("select 1 from lines where ord=?", (oid,)), "Add an item")
+    reserve(g.b)
+    return oid
+
+
+def lines(oid):
+    return rows(
+        "select l.*,p.name,p.unit from lines l join products p on p.id=l.product where ord=? and p.b=?",
+        (oid, g.b),
+    )
+
+
+@action("start_roast", OPS)
+def start():
+    raw = local("products", field("src"))
+    dest = local("products", field("dest"))
+    require(
+        raw["kind"] == "green"
+        and dest["kind"] == "roasted"
+        and raw["unit"] == dest["unit"],
+        "Select green and roasted stock in the same units",
+    )
+    oid = field("ord", True) or None
+    if oid:
+        o = local("orders", oid)
+        require(
+            o["stage"] == "waiting"
+            and one(
+                "select 1 from lines where ord=? and product=? and reserved<qty",
+                (oid, dest["id"]),
+            ),
+            "Choose a waiting order needing this product",
+        )
+    require(
+        not blend_components(dest["name"], Decimal(1)),
+        "Use the blend tool for mixed products",
+    )
+    n = qty()
+    bid = run(
+        "insert into batches(b,ord,src,dest,input,start,operator,status) values(?,?,?,?,?,?,?,'roasting')",
+        (g.b, oid, raw["id"], dest["id"], n, int(time.time()), g.u["id"]),
+    ).lastrowid
+    move(raw["id"], -n, "Roast input #" + str(bid))
+    return bid
+
+
+@action("complete_roast", OPS)
+def complete():
+    batch = local("batches", field("id"))
+    require(batch["status"] == "roasting", "Batch not active")
+    n = qty()
+    require(n <= batch["input"], "Output exceeds input")
+    run(
+        "update batches set finish=?,output=?,status='review' where id=?",
+        (int(time.time()), n, batch["id"]),
+    )
+    return batch["id"]
+
+
+@action("photos", OPS)
+def photos():
+    batch = local("batches", field("id"))
+    require(batch["status"] == "review", "Complete roasting before uploading")
+    files = request.files.getlist("images")
+    require(
+        0
+        < len(files)
+        <= 6 - one("select count(*) from photos where batch=?", (batch["id"],))[0],
+        "Up to 6 photos per batch",
+    )
+    for file in files:
         try:
-            result = roast_beans(
-                request.form.get("green_id"), request.form.get("roasted_id"),
-                request.form.get("green_quantity"), request.form.get("recorded_by"),
+            with Image.open(file.stream, formats=["JPEG", "PNG", "WEBP"]) as im:
+                require(im.width * im.height <= 20000000, "Image too large")
+                im.thumbnail((1600, 1600))
+                out = io.BytesIO()
+                ImageOps.exif_transpose(im).convert("RGB").save(out, "JPEG", quality=88)
+        except (
+            UnidentifiedImageError,
+            OSError,
+            Image.DecompressionBombError,
+            SyntaxError,
+        ):
+            raise ValueError("Invalid image") from None
+        run(
+            "insert into photos(b,batch,image) values(?,?,?)",
+            (g.b, batch["id"], out.getvalue()),
+        )
+    return batch["id"]
+
+
+@app.get("/photo/<int:id>")
+def photo(id):
+    if not g.ops:
+        abort(403)
+    r = one("select image from photos where b=? and id=?", (g.b, id)) or abort(404)
+    return send_file(io.BytesIO(r[0]), mimetype="image/jpeg")
+
+
+@action("verify", OPS)
+def verify():
+    batch = local("batches", field("id"))
+    require(batch["status"] == "review", "Batch not pending")
+    require(batch["operator"] != g.u["id"], "A second person must verify")
+    status = field("status")
+    require(status in ("approved", "rework", "rejected"), "Invalid outcome")
+    reason = field("reason", status == "approved")
+    if status == "approved":
+        move(batch["dest"], batch["output"], "Approved batch #" + str(batch["id"]))
+        reserve(g.b, batch["ord"])
+    run(
+        "update batches set status=?,reason=?,reviewer=? where id=?",
+        (status, reason, g.u["id"], batch["id"]),
+    )
+    return batch["id"]
+
+
+@action("rework", OPS)
+def rework():
+    b = local("batches", field("id"))
+    require(b["status"] == "rework", "Batch not awaiting rework")
+    run("update batches set status='reprocessed' where id=?", (b["id"],))
+    return run(
+        """insert into batches(b,ord,src,dest,input,start,operator,status,reason)
+ values(?,?,?,?,?,?,?,'roasting',?)""",
+        (
+            g.b,
+            b["ord"],
+            b["src"],
+            b["dest"],
+            b["output"],
+            int(time.time()),
+            g.u["id"],
+            "Rework of " + str(b["id"]),
+        ),
+    ).lastrowid
+
+
+def settle(oid):
+    inv = one("select * from balances where ord=? and b=?", (oid, g.b))
+    if inv:
+        run(
+            "update orders set stage=? where id=? and stage in ('delivered','closed')",
+            ("delivered" if inv["due_now"] else "closed", oid),
+        )
+
+
+@action("advance", OPS)
+def advance():
+    o = local("orders", field("id"))
+    oid = o["id"]
+    target = field("target")
+    if target == "packed":
+        require(
+            not one(
+                "select 1 from batches where ord=? and status in ('roasting','review','rework')",
+                (oid,),
+            ),
+            "Finish linked batches first",
+        )
+    require(
+        {"ready": "packed", "invoiced": "dispatched", "dispatched": "delivered"}.get(
+            o["stage"]
+        )
+        == target,
+        "Refresh order status",
+    )
+    if target == "dispatched":
+        for line in lines(oid):
+            require(line["reserved"] == line["qty"], "Stock missing")
+            run(
+                "update products set held=held-? where id=?",
+                (line["qty"], line["product"]),
             )
-            flash(f"Roasted {result['input']} {result['unit']} green beans into {result['output']} {result['unit']} of {result['name']} (15% loss).", "success")
-        except (InvalidQuantityError, InsufficientStockError, NotFoundError, ValueError) as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("inventory"))
-
-    # ---- Orders --------------------------------------------------------
-
-    @app.route("/orders", methods=["GET", "POST"])
-    @login_required
-    def orders():
-        beans = list_beans()
-        if request.method == "POST":
-            try:
-                bean_ids = request.form.getlist("bean_id")
-                quantities = request.form.getlist("quantity")
-                if len(bean_ids) != len(quantities):
-                    raise ValueError("Each selected item needs a quantity.")
-                order = create_order(
-                    customer_name=request.form["customer_name"],
-                    items=[
-                        {"bean_id": bean_id, "quantity": quantity}
-                        for bean_id, quantity in zip(bean_ids, quantities)
-                    ],
-                    notes=request.form.get("notes") or None,
-                )
-                flash(
-                    f"Order recorded for {order['customer_name']} with "
-                    f"{len(order['items'])} item{'s' if len(order['items']) != 1 else ''}.",
-                    "success",
-                )
-            except (InsufficientStockError, InvalidQuantityError, NotFoundError, ValueError) as exc:
-                flash(str(exc), "error")
-            return redirect(url_for("orders"))
-
-        page = max(1, request.args.get("page", 1, type=int))
-        page_size = 50
-        rows = list_orders(limit=page_size + 1, offset=(page - 1) * page_size)
-        return render_template(
-            "orders.html",
-            beans=beans,
-            orders=rows[:page_size],
-            page=page,
-            has_next=len(rows) > page_size,
+            move(line["product"], -line["qty"], "Dispatch #" + str(oid))
+        run("update lines set reserved=0 where ord=?", (oid,))
+        run("update orders set tracking=? where id=?", (field("tracking"), oid))
+    if target == "delivered":
+        run(
+            "update orders set proof=?,delivered=CURRENT_TIMESTAMP where id=?",
+            (field("proof"), oid),
         )
+    run("update orders set stage=? where id=?", (target, oid))
+    settle(oid)
+    return oid
 
-    @app.route("/deliveries")
-    @login_required
-    def deliveries():
-        page = max(1, request.args.get("page", 1, type=int))
-        page_size = 100
-        rows = list_deliveries(limit=page_size + 1, offset=(page - 1) * page_size)
-        return render_template(
-            "deliveries.html",
-            deliveries=rows[:page_size],
-            page=page,
-            has_next=len(rows) > page_size,
+
+@action("delivery_issue", OPS)
+def delivery_issue():
+    o = local("orders", field("id"))
+    require(o["stage"] == "dispatched", "Must be in transit")
+    run(
+        "insert into exceptions(b,ord,reason) values(?,?,?)",
+        (g.b, o["id"], field("reason")),
+    )
+    return o["id"]
+
+
+@action("return_item", ADMIN)
+def return_item():
+    o = local("orders", field("id"))
+    require(o["stage"] in ("delivered", "closed"), "Order must be delivered")
+    l = one(
+        "select * from lines where ord=? and id=?", (o["id"], field("line"))
+    ) or abort(404)
+    returned = one("select coalesce(sum(qty),0) from returns where line=?", (l["id"],))[
+        0
+    ]
+    n = qty()
+    require(n + returned <= l["qty"], "Return exceeds delivered quantity")
+    disposition = field("disposition")
+    require(disposition in ("restock", "discard"), "Invalid disposition")
+    run(
+        "insert into returns(b,line,qty,reason,disposition) values(?,?,?,?,?)",
+        (g.b, l["id"], n, field("reason"), disposition),
+    )
+    if disposition == "restock":
+        move(l["product"], n, "Return #" + str(o["id"]))
+        reserve(g.b)
+    return o["id"]
+
+
+@action("cancel", SALES)
+def cancel():
+    o = local("orders", field("id"))
+    require(
+        o["stage"] in ("waiting", "ready", "packed"),
+        "Only unbilled orders can be cancelled",
+    )
+    for l in lines(o["id"]):
+        run("update products set held=held-? where id=?", (l["reserved"], l["product"]))
+    run("update lines set reserved=0 where ord=?", (o["id"],))
+    run("update orders set stage='cancelled' where id=?", (o["id"],))
+    reserve(g.b)
+    return o["id"]
+
+
+def totals(items, discount, rate):
+    net = sum((l["price"] * l["qty"] + 500) // 1000 for l in items)
+    require(0 <= discount <= net and 0 <= rate <= 10000, "Check discount or tax")
+    tax = ((net - discount) * rate + 5000) // 10000
+    return net, tax, net - discount + tax
+
+
+@action("invoice", SALES)
+def invoice():
+    o = local("orders", field("id"))
+    require(o["stage"] == "packed", "Pack before billing")
+    c = local("customers", o["customer"])
+    due = date.fromisoformat(field("due"))
+    require(due >= date.today(), "Due date is in the past")
+    rate = amount("rate", True)
+    discount = amount("discount", True)
+    items = list(map(dict, lines(o["id"])))
+    net, tax, total = totals(items, discount, rate)
+    snapshot = json.dumps(dict(seller=dict(g.branch), buyer=dict(c), items=items))
+    iid = run(
+        """insert into invoices(b,ord,issued,due,net,discount,taxrate,tax,total,details)
+ values(?,?,?,?,?,?,?,?,?,?)""",
+        (
+            g.b,
+            o["id"],
+            date.today().isoformat(),
+            due.isoformat(),
+            net,
+            discount,
+            rate,
+            tax,
+            total,
+            snapshot,
+        ),
+    ).lastrowid
+    run("update orders set stage='invoiced' where id=?", (o["id"],))
+    return iid
+
+
+@action("entry", SALES)
+def entry():
+    inv = local("balances", field("id"))
+    kind = field("kind")
+    if kind != "payment" and not g.manage:
+        abort(403)
+    n = amount()
+    limits = {
+        "payment": inv["due_now"],
+        "credit": inv["total"] - inv["credited"],
+        "refund": -inv["due_now"],
+    }
+    require(n <= limits.get(kind, 0), "Check balance or credit limit")
+    eid = run(
+        "insert into entries(b,invoice,kind,amount,ref) values(?,?,?,?,?)",
+        (g.b, inv["id"], kind, n, field("ref")),
+    ).lastrowid
+    settle(inv["ord"])
+    return eid
+
+
+@app.get("/pdf/<int:id>")
+@app.get("/pdf/<int:id>/<int:entry_id>")
+def pdf(id, entry_id=None):
+    if not g.sales:
+        abort(403)
+    inv = local("balances", id)
+    e = local("entries", entry_id) if entry_id else None
+    if e and e["invoice"] != id:
+        abort(404)
+    return send_file(
+        document(inv, e),
+        mimetype="application/pdf",
+        download_name=f"Saiko-{g.b}-{id}-{entry_id or 'invoice'}.pdf",
+    )
+
+
+@app.get("/archive/<int:id>")
+def archive_file(id):
+    if not g.sales:
+        abort(403)
+    r = local("archive", id)
+    return send_file(
+        io.BytesIO(r["payload"].encode()),
+        mimetype="application/json",
+        as_attachment=True,
+        download_name=f"legacy-{id}.json",
+    )
+
+
+TABS = {
+    s: s
+    for s in "overview customers orders inventory roasting billing reports team".split()
+}
+
+
+@app.get("/")
+def dashboard():
+    tab = TABS.get(request.args.get("tab"), "overview")
+    if (
+        (tab in ("customers", "billing", "reports") and not g.sales)
+        or (tab == "roasting" and not g.ops)
+        or (tab == "team" and not g.manage)
+    ):
+        abort(403)
+
+    def scoped(sql):
+        return rows(sql, (g.b,))
+
+    products = scoped("select * from products where b=? order by name")
+    orders = scoped(
+        "select o.*,c.name from orders o join customers c on c.id=o.customer where o.b=? order by o.id desc"
+    )
+    items = scoped(
+        "select l.*,p.name,p.unit from lines l join products p on p.id=l.product where p.b=? order by l.id"
+    )
+    net = {}
+    for line in items:
+        net[line["ord"]] = (
+            net.get(line["ord"], 0) + (line["qty"] * line["price"] + 500) // 1000
         )
-
-    @app.route("/deliveries/<int:order_id>/complete", methods=["POST"])
-    @login_required
-    def complete_delivery(order_id):
-        try:
-            mark_order_delivered(order_id)
-            flash(f"Order #{order_id} marked as delivered.", "success")
-        except (InsufficientStockError, NotFoundError, ValueError) as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("deliveries"))
-
-    @app.route("/orders/<int:order_id>/cancel", methods=["POST"])
-    @login_required
-    def cancel_order_route(order_id):
-        try:
-            order = cancel_order(order_id)
-            flash(
-                f"Order #{order['id']} cancelled."
-                + (" Previously deducted stock was restored." if order["stock_deducted"] else " Stock was unchanged."),
-                "success",
+    bills = (
+        scoped(
+            "select i.*,c.name,c.phone,o.customer from balances i join orders o on i.ord=o.id join customers c on o.customer=c.id where i.b=? order by i.id desc"
+        )
+        if g.sales
+        else []
+    )
+    context = dict(
+        net=net,
+        tab=tab,
+        products=products,
+        orders=orders,
+        items=items,
+        bills=bills,
+        today=date.today().isoformat(),
+        branches=rows("select * from branches") if g.role == "owner" else [],
+    )
+    if tab == "orders":
+        context.update(
+            issues=scoped("select * from exceptions where b=?"),
+            returns=scoped(
+                "select r.*,l.ord,p.name from returns r join lines l on r.line=l.id join products p on p.id=l.product where r.b=?"
+            ),
+        )
+    if tab == "overview" and g.ops:
+        context.update(
+            reviews=scoped(
+                "select id,operator from batches where b=? and status='review'"
             )
-        except (NotFoundError, ValueError) as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("orders"))
-
-    # ---- Message recipients ----------------------------------------------
-
-    @app.route("/users", methods=["GET", "POST"])
-    @admin_required
-    def users():
-        if request.method == "POST":
-            try:
-                add_subscriber(
-                    name=request.form["name"],
-                    phone_number=request.form["phone_number"],
-                )
-                flash("Recipient added to message list. WhatsApp setup is pending.", "success")
-            except (ValueError, LicenseLimitError) as exc:
-                flash(str(exc), "error")
-            return redirect(url_for("users"))
-
-        all_subscribers = list_subscribers()
-        return render_template("users.html", users=all_subscribers)
-
-    @app.route("/users/<int:subscriber_id>/remove", methods=["POST"])
-    @admin_required
-    def remove_user(subscriber_id):
-        try:
-            remove_subscriber(subscriber_id)
-            flash("Recipient removed from message list.", "success")
-        except NotFoundError as exc:
-            flash(str(exc), "error")
-        return redirect(url_for("users"))
-
-    @app.route("/insights")
-    @login_required
-    def insights():
-        rows = get_insights()
-        return render_template(
-            "insights.html", insights=rows,
-            total_reorder=sum(float(row["reorder_quantity"]) for row in rows),
         )
-
-    @app.route("/stock-history")
-    @login_required
-    def stock_history():
-        page = max(1, request.args.get("page", 1, type=int))
-        page_size = 100
-        rows = list_stock_history(
-            request.args.get("bean"),
-            request.args.get("type"),
-            limit=page_size + 1,
-            offset=(page - 1) * page_size,
+    if tab == "team":
+        context.update(
+            users=scoped("select id,name,role,active from users where b=?"),
+            events=scoped("select * from events where b=? order by id desc limit 100"),
         )
-        return render_template(
-            "stock_history.html",
-            movements=rows[:page_size],
-            selected_type=request.args.get("type", ""),
-            selected_bean=request.args.get("bean", ""),
-            page=page,
-            has_next=len(rows) > page_size,
+    if tab == "inventory":
+        context.update(
+            moves=scoped(
+                "select m.*,p.name from movements m join products p on m.product=p.id where m.b=? order by m.id desc limit 200"
+            ),
+            purchases=scoped(
+                "select po.*,p.name from purchases po join products p on p.id=po.product where po.b=? order by po.id desc"
+            ),
         )
+    if tab == "roasting":
+        context.update(
+            batches=scoped(
+                "select r.*,p.name,s.name raw,u.name staff from batches r join products p on r.dest=p.id join products s on r.src=s.id join users u on u.id=r.operator where r.b=? order by r.id desc"
+            ),
+            photos=scoped("select id,batch from photos where b=?"),
+        )
+    if tab in ("customers", "orders", "billing") and g.sales:
+        context.update(
+            customers=scoped("select * from customers where b=? order by name"),
+            entries=scoped("select * from entries where b=? order by id desc"),
+            archive=scoped(
+                "select id,source_id,customer,invoice,status from archive where b=?"
+            ),
+        )
+    if tab == "reports":
+        days = request.args.get("days", 30, type=int)
+        require_period = days in (7, 30, 90, 182, 365)
+        if not require_period:
+            abort(400)
+        since = (date.today() - timedelta(days=days - 1)).isoformat()
+        report = rows(
+            """select p.name,p.unit,sum(l.qty) sold,sum((l.price*l.qty+500)/1000) gross,p.stock,p.held
+  from lines l join orders o on o.id=l.ord join products p on l.product=p.id
+  where o.b=? and o.stage in ('delivered','closed') and o.delivered>=? group by p.id""",
+            (g.b, since),
+        )
+        summary = rows(
+            """select b.name,count(i.id) count,coalesce(sum(i.total-i.credited),0) sales,coalesce(sum(i.due_now),0) balance
+  from branches b left join balances i on i.b=b.id and i.issued>=? where b.id=? or ?='owner' group by b.id""",
+            (since, g.b, g.role),
+        )
+        context.update(report=report, days=days, summary=summary)
+    context["events"] = (
+        scoped("select * from events where b=? order by id desc limit 100")
+        if tab == "team"
+        else []
+    )
+    return render_template("desk.html", **context)
 
-    # ---- Login accounts (admin only) ------------------------------------
-    @app.route("/admin/accounts", methods=["GET", "POST"])
-    @admin_required
-    def admin_accounts():
-        if request.method == "POST":
-            try:
-                create_user(request.form["username"], request.form["password"], request.form.get("role", "user"), request.form.get("display_name"))
-                flash("Login account created.", "success")
-            except ValueError as exc:
-                flash(str(exc), "error")
-            return redirect(url_for("admin_accounts"))
-        return render_template("admin_accounts.html", accounts=list_app_users(), seats=get_seat_status())
-
-    @app.route("/admin/accounts/<int:user_id>/toggle", methods=["POST"])
-    @admin_required
-    def admin_account_toggle(user_id):
-        if user_id == session.get("user_id"):
-            flash("You cannot disable your own account.", "error")
-        else:
-            try:
-                set_user_active(user_id, request.form.get("active") == "true")
-                flash("Account updated.", "success")
-            except ValueError as exc:
-                flash(str(exc), "error")
-        return redirect(url_for("admin_accounts"))
-
-app = create_app()
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5001)
+    from waitress import serve
+
+    serve(app, host="127.0.0.1", port=8080, max_request_body_size=12582912)

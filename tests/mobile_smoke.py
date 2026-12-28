@@ -1,0 +1,86 @@
+import sys, pathlib
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import os, tempfile, threading, secrets, io
+
+tmp = tempfile.TemporaryDirectory()
+os.environ["SAIKO_HOME"] = tmp.name
+from app import app, connect, generate_password_hash
+from werkzeug.serving import make_server
+from playwright.sync_api import sync_playwright
+from PIL import Image
+
+db = connect()
+pw = secrets.token_urlsafe()
+with db:
+    db.execute("insert into branches values(1,'Test Roastery','Delhi','Main St','')")
+    db.execute(
+        "insert into users(b,name,pass,role) values(1,'demo',?,'owner')",
+        (generate_password_hash(pw),),
+    )
+    db.execute("insert into customers values(1,1,'Alex','9999999999','Delhi','')")
+    for k in ["green", "roasted", "instant"]:
+        db.execute(
+            "insert into products(b,name,kind,unit,price,stock,minimum) values(1,?,?,'kg',12500,20000,1000)",
+            (k, k),
+        )
+server = make_server("127.0.0.1", 0, app)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+with sync_playwright() as w:
+    b = w.chromium.launch(
+        executable_path=os.environ["CHROMIUM_PATH"], chromium_sandbox=True
+    )
+    p = b.new_page(viewport={"width": 390, "height": 844})
+    p.set_default_timeout(3000)
+    errors = []
+    p.on("pageerror", lambda e: errors.append(str(e)))
+    p.goto("http://127.0.0.1:%s/login" % server.server_port)
+    p.fill("[name=name]", "demo")
+    p.fill("[name=password]", pw)
+    p.click("button")
+    for t in [
+        "Overview",
+        "Customers",
+        "Inventory",
+        "Orders",
+        "Billing",
+        "Reports",
+        "Team",
+        "Roasting",
+    ]:
+        p.locator("nav").get_by_text(t, exact=True).click()
+        assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t
+    p.select_option("[name=src]", "1")
+    p.select_option("[name=dest]", "2")
+    p.fill("[name=qty]", "1")
+    p.click('button:text("Start roasting")')
+    p.fill('[action="/do/complete_roast"] [name=qty]', "0.9")
+    p.click('button:text("Complete roasting")')
+    buf = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(buf, "JPEG")
+    p.set_input_files(
+        "input[type=file]",
+        dict(name="beans.jpg", mimeType="image/jpeg", buffer=buf.getvalue()),
+    )
+    p.click('button:text("Upload images")')
+    p.wait_for_selector("img")
+    assert p.eval_on_selector("img", "img=>img.naturalWidth") > 0
+    p.locator("nav").get_by_text("Orders").click()
+    p.select_option("[name=customer]", "1")
+    p.select_option("[name=product]", "2")
+    p.fill("[name=qty]", "1")
+    p.click("#add")
+    p.locator("[name=product]").nth(1).select_option("3")
+    p.locator("[name=qty]").nth(1).fill("2")
+    p.click('button:text("Place order")')
+    p.click('button:text("Confirm packed quantities")')
+    p.click('summary:text("Review and issue")')
+    assert "375.00" in p.inner_text("output"), p.inner_text("output")
+    p.click('button:text("Issue invoice")')
+    p.click('a:text("View balance")')
+    assert "375.00" in p.inner_text("main")
+
+    assert not errors, errors
+    print("BROWSER OK")
+    b.close()
+server.shutdown()

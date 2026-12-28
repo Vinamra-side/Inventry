@@ -1,5 +1,5 @@
 {
-  "description": "Roasted blend recipes used to check source availability and deduct source stock on delivery. Existing delivered orders are not changed.",
+  "description": "Roasted blend recipes used to prepare physical stock before dispatch. Existing delivered orders are not changed.",
   "source": "Item.xlsx, Item!B2:B40; user-confirmed rules",
   "rules": {
     "commercial_blend": "The first percentage is Robusta; the second is Arabica.",
@@ -31,3 +31,4 @@
     {"name": "Reserve", "same_recipe_as": "80/20 AA Blend"}
   ]
 }
+

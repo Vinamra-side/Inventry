@@ -1,30 +1,9 @@
-# Secrets
-.env
-.env.*
-!.env.example
-
-# Python virtual environments
+instance/
+*.sqlite*
+*.db*
+.env*
 .venv/
-venv/
-env/
-
-# Python cache
 __pycache__/
-*.py[cod]
 *.pyc
-*.bak
-*.bak.*
-
-# macOS
-.DS_Store
-
-# IDE
-.vscode/
-.idea/
-
-# Logs
-*.log
-
-# Frontend dependencies (compiled assets are committed for Flask/Vercel)
-node_modules/
-.pnpm-store/
+.ruff_cache/
+backups/

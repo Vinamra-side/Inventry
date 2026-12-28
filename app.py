@@ -166,6 +166,30 @@ app.jinja_env.filters["money"] = lambda n: f"{n / 100:,.2f}"
 app.jinja_env.filters["qty"] = lambda n: f"{n / 1000:.3f}".rstrip("0").rstrip(".")
 
 
+def initialize_hosted():
+    """Only a new production installation may inherit the configured owner."""
+    name = os.getenv("ADMIN_USERNAME", "").strip()
+    password = os.getenv("ADMIN_PASSWORD", "")
+    if os.getenv("VERCEL_ENV") != "production" or not name or not password.strip():
+        return False
+    # Recheck under the same lock as CLI setup. Never replace an existing user.
+    with g.db:
+        run("begin immediate")
+        if one("SELECT to_regclass('saiko_v1.users')")[0]:
+            return True
+        with g.db.db.cursor() as cursor:
+            cursor.execute((ROOT / "schema.postgres.sql").read_text())
+        branch = run(
+            "insert into branches(name,state,address,taxid) values(?,?,?,?)",
+            ("Saiko", "", "", ""),
+        ).lastrowid
+        run(
+            "insert into users(b,name,pass,role) values(?,?,?,'owner')",
+            (branch, name, generate_password_hash(password)),
+        )
+    return True
+
+
 @app.before_request
 def guard():
     if request.endpoint == "static":
@@ -177,7 +201,7 @@ def guard():
     if PG_URL:
         try:
             g.db = connect()
-            if not one("SELECT to_regclass('saiko_v1.users')")[0]:
+            if not one("SELECT to_regclass('saiko_v1.users')")[0] and not initialize_hosted():
                 return "Database setup required. Run python manage.py setup from a trusted computer.", 503
         except psycopg2.Error:
             return "Persistent database unavailable. Verify the hosted database settings.", 503
@@ -757,6 +781,8 @@ def totals(items, discount, rate):
 
 @action("invoice", SALES)
 def invoice():
+    require(g.branch["address"] and g.branch["state"],
+            "Complete business details in Team before issuing an invoice")
     o = local("orders", field("id"))
     require(o["stage"] == "packed", "Pack before billing")
     c = local("customers", o["customer"])

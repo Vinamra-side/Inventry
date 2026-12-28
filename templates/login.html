@@ -1,1 +1,26 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>Saiko | Sign in</title><link rel="stylesheet" href="/static/desk.css"><main class="login"><article><small>SAIKO &nbsp; / &nbsp; FRANCHISE OPERATIONS</small><h1>Sign in</h1>{% for m in get_flashed_messages() %}<p>{{m}}</p>{% endfor %}<form method="post"><input type="hidden" name="csrf" value="{{csrf()}}"><label>Username<input name="name" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><button>Sign in</button></form></article></main></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#d94b9b">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <title>Sign in · SAIKO</title>
+  <link rel="stylesheet" href="/static/desk.css">
+  <script src="/static/theme.js"></script>
+</head>
+<body class="auth-page">
+<main class="auth-card">
+  <img src="/static/saiko-logo-clean.png" alt="SAIKO" class="auth-logo">
+  <small>Coffee operations</small>
+  <h1>Sign in</h1>
+  <p class="subtitle">Use your Saiko workspace account.</p>
+  {% for message in get_flashed_messages() %}<p class="notice" role="alert">{{message}}</p>{% endfor %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{csrf()}}">
+    <label>Username<input name="name" required autofocus autocomplete="username"></label>
+    <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+    <button>Sign in <span aria-hidden="true">→</span></button>
+  </form>
+</main>
+</body></html>

@@ -50,6 +50,7 @@ with sync_playwright() as w:
         "Team",
         "Roasting",
     ]:
+        p.click("#menu")
         p.locator("nav").get_by_text(t, exact=True).click()
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t
     p.select_option("[name=src]", "1")
@@ -65,8 +66,9 @@ with sync_playwright() as w:
         dict(name="beans.jpg", mimeType="image/jpeg", buffer=buf.getvalue()),
     )
     p.click('button:text("Upload images")')
-    p.wait_for_selector("img")
-    assert p.eval_on_selector("img", "img=>img.naturalWidth") > 0
+    p.wait_for_selector("main img")
+    assert p.eval_on_selector("main img", "img=>img.naturalWidth") > 0
+    p.click("#menu")
     p.locator("nav").get_by_text("Orders").click()
     p.select_option("[name=customer]", "1")
     p.select_option("[name=product]", "2")

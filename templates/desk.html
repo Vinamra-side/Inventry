@@ -63,7 +63,7 @@
 {% if archive %}<details><summary>Imported order archive</summary>{% for a in archive %}<p><a href="/archive/{{a.id}}">#{{a.source_id}} · {{a.invoice or ''}} · {{a.customer}} · {{a.status}}</a></p>{% endfor %}</details>{% endif %}
 {% elif tab=='reports' %}
 {% for n in [7,30,90,182,365] %}<a class="period" href="/?tab=reports&days={{n}}">{{n}} days</a>{% endfor %}
-<article><h2>Invoices issued · last {{days}} days</h2><table><tr><th>Franchise</th><th>Count</th><th>Total after credits</th><th>Balance</th></tr>{% for r in summary %}<tr><td>{{r.name}}</td><td>{{r.count}}</td><td>{{r.sales|money}}</td><td>{{r.balance|money}}</td></tr>{% endfor %}</table></article>
+<article><h2>Invoices issued · last {{days}} days</h2><table><tr><th>Franchise</th><th>Count</th><th>Total after credits</th><th>Balance</th></tr>{% for r in summary %}<tr><td>{{r.name}}</td><td>{{r['count']}}</td><td>{{r.sales|money}}</td><td>{{r.balance|money}}</td></tr>{% endfor %}</table></article>
 <article><h2>Delivered items · {{g.branch.name}}</h2><p>Next 30 days uses average daily demand over the selected period. Gross excludes tax and discounts.</p><table><tr><th>Product</th><th>Sold</th><th>Gross INR</th><th>Next 30 days</th><th>Days of free stock</th></tr>{% for r in report %}<tr><td>{{r.name}} · {{r.unit}}</td><td>{{r.sold|qty}}</td><td>{{r.gross|money}}</td><td>{{(r.sold*30/days)|qty}}</td><td>{{((r.stock-r.held)*days/r.sold)|round(1)}}</td></tr>{% endfor %}</table></article>
 {% elif tab=='team' %}
 <details><summary>Business details for invoices</summary>{% call form('profile') %}{{address(g.branch)}}<button>Update</button>{% endcall %}</details>

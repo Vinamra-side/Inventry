@@ -3,6 +3,8 @@ from PIL import Image
 
 tmp = tempfile.TemporaryDirectory()
 os.environ["SAIKO_HOME"] = tmp.name
+for name in ("SAIKO_DATABASE_URL","DATABASE_URL","VERCEL","VERCEL_ENV","LAMBDA_TASK_ROOT"):
+    os.environ.pop(name,None)
 from app import app, connect, generate_password_hash, init, totals
 from manage import archive
 

@@ -23,23 +23,45 @@ from documents import document
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("SAIKO_HOME", ROOT / "instance")).resolve()
-HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
-key = HOME / "session.key"
-if not key.exists():
-    with key.open("xb") as f:
-        f.write(secrets.token_bytes(48))
+HOSTED = bool(
+    os.getenv("VERCEL") or os.getenv("VERCEL_ENV")
+    or os.getenv("LAMBDA_TASK_ROOT") or ROOT == Path("/var/task")
+)
+PG_URL = os.getenv("SAIKO_DATABASE_URL") or (os.getenv("DATABASE_URL") if HOSTED else None)
+DB_ERRORS = (sqlite3.IntegrityError,)
+if PG_URL:
+    from postgres_store import Store, initialize, psycopg2
+    DB_ERRORS += (psycopg2.IntegrityError,)
+
+def session_key():
+    if PG_URL or HOSTED:
+        key = os.getenv("SECRET_KEY", "")
+        return key if len(key) >= 32 else None
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    key = HOME / "session.key"
+    if not key.exists():
+        with key.open("xb") as f:
+            f.write(secrets.token_bytes(48))
+    return key.read_bytes()
+
+
 app = Flask(__name__)
 app.config.update(
-    SECRET_KEY=key.read_bytes(),
+    SECRET_KEY=session_key(),
     MAX_CONTENT_LENGTH=12 * 1024**2,
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
-    SESSION_COOKIE_SECURE=os.getenv("HTTPS_ONLY") == "1",
+    SESSION_COOKIE_SECURE=HOSTED or os.getenv("HTTPS_ONLY") == "1",
     PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
 )
 
 
 def connect():
+    if PG_URL:
+        return Store(PG_URL)
+    if HOSTED:
+        raise RuntimeError("Persistent storage required")
+
     db = sqlite3.connect(HOME / "saiko.sqlite", timeout=10)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA foreign_keys=ON")
@@ -47,12 +69,16 @@ def connect():
 
 
 def init():
+    if PG_URL:
+        return initialize(PG_URL)
+
     db = connect()
     db.executescript((ROOT / "schema.sql").read_text())
     db.close()
 
 
-init()
+if not (PG_URL or HOSTED):
+    init()
 
 
 def run(sql, args=()):
@@ -144,7 +170,19 @@ app.jinja_env.filters["qty"] = lambda n: f"{n / 1000:.3f}".rstrip("0").rstrip(".
 def guard():
     if request.endpoint == "static":
         return
-    g.db = connect()
+    if HOSTED and not PG_URL:
+        return "Persistent storage required. Set SAIKO_DATABASE_URL and follow the hosted setup guide.", 503
+    if not app.secret_key:
+        return "Set a stable SECRET_KEY of at least 32 random characters.", 503
+    if PG_URL:
+        try:
+            g.db = connect()
+            if not one("SELECT to_regclass('saiko_v1.users')")[0]:
+                return "Database setup required. Run python manage.py setup from a trusted computer.", 503
+        except psycopg2.Error:
+            return "Persistent database unavailable. Verify the hosted database settings.", 503
+    else:
+        g.db = connect()
     if request.method == "POST":
         if not session.get("csrf") or not hmac.compare_digest(
             session["csrf"].encode(), request.form.get("csrf", "").encode()
@@ -195,7 +233,7 @@ def login():
         if one("select count(*) from attempts where ip=?", (ip,))[0] >= 12:
             abort(429)
         u = one(
-            "select * from users where name=? and active=1",
+            "select * from users where lower(name)=lower(?) and active=1",
             (request.form.get("name", ""),),
         )
         if u and check_password_hash(u["pass"], request.form.get("password", "")):
@@ -233,7 +271,7 @@ def action(name, roles):
                 event(name + " " + str(result or ""))
                 g.db.commit()
                 flash(name.replace("_", " ").capitalize() + " saved")
-            except (ValueError, sqlite3.IntegrityError) as exc:
+            except (ValueError, *DB_ERRORS) as exc:
                 g.db.rollback()
                 flash(
                     str(exc)
@@ -372,7 +410,7 @@ def blend():
     ref = secrets.token_hex(6)
     for name, part in recipe.items():
         source = one(
-            "select id from products where name=? and kind='roasted' and unit='kg' and b=?",
+            "select id from products where lower(name)=lower(?) and kind='roasted' and unit='kg' and b=?",
             (name, g.b),
         )
         require(source, "Missing source " + name)
@@ -439,7 +477,7 @@ def receive():
 def transfer():
     p = local("products", field("id"))
     dest = one(
-        "select * from products where b=? and name=? and unit=? and kind=?",
+        "select * from products where b=? and lower(name)=lower(?) and unit=? and kind=?",
         (field("to"), p["name"], p["unit"], p["kind"]),
     )
     require(dest and dest["b"] != g.b, "Create matching product at destination first")

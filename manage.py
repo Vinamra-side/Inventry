@@ -2,7 +2,7 @@
 
 import argparse, getpass, json, sqlite3, os
 from pathlib import Path
-from app import connect, generate_password_hash, number
+from app import PG_URL, init, connect, generate_password_hash, number
 
 
 def setup(db):
@@ -19,6 +19,9 @@ def setup(db):
     if not all(values[:3]):
         raise SystemExit("Missing business details")
     with db:
+        db.execute("begin immediate")
+        if db.execute("select 1 from users").fetchone():
+            raise SystemExit("Already initialized")
         b = db.execute(
             "insert into branches(name,state,address,taxid) values(?,?,?,?)", values
         ).lastrowid
@@ -69,6 +72,10 @@ if __name__ == "__main__":
     parser.add_argument("--file", type=Path)
     parser.add_argument("--branch", type=int)
     args = parser.parse_args()
+    if PG_URL and args.action == "backup":
+        parser.error("Use pg_dump --schema=saiko_v1 for PostgreSQL backups")
+    if PG_URL and args.action == "setup":
+        init()
     db = connect()
     if args.action == "setup":
         setup(db)

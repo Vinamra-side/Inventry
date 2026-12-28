@@ -2,6 +2,17 @@
 
 This branch is a standalone replacement for the hosted app. One Flask process serves a responsive web interface, local username/password authentication, inventory, production, invoicing and reports. SQLite holds records and photos. No external database, billing API, licence service, payment gateway, CDN or third-party login is required. Package installation needs Python packages from PyPI or a local wheel directory. After setup, normal operation requires no internet connection. Staff at different sites must connect to the **same server** to see shared records.
 
+## Vercel or another read-only Python host
+
+For local-only use skip this section. A hosted function cannot safely persist the local SQLite database. The hosted edition uses standard PostgreSQL, including for photos. No billing or licensing API is involved. Use a separate database for previews, and keep credentials out of the repository.
+
+1. On a trusted workstation check out this branch and install the requirements below. Set **SAIKO_DATABASE_URL** in your shell to a PostgreSQL connection string for the intended environment, with TLS enabled for remote connections. Use a role able to create the dedicated **saiko_v1** schema. Run **python manage.py setup** once. It creates the tables and asks for the first owner and business details. If already initialized it refuses to replace the owner. Do not set VERCEL on the workstation.
+2. In Vercel → Project → Settings → Environment Variables set **SAIKO_DATABASE_URL** to that database (a pooled connection is supported). On Vercel only, **DATABASE_URL** is accepted as a fallback. Set **SECRET_KEY** to a private, stable random value generated once with `python -c "import secrets; print(secrets.token_urlsafe(48))"`. Use different values for preview and production. Never send these values in chat.
+3. Deploy the updated branch with the repository root as project root. Open /login over HTTPS. If you see a setup message, confirm that you initialized the same database and the role can access saiko_v1. The app performs no schema creation at hosted startup. The public schema and any previous databases are untouched. Use a restricted runtime role with schema usage, table read/write and sequence usage after setup.
+4. Use PostgreSQL backup tools for hosted data. Run reports.py from a persistent machine connected to the same database. Keep hosted photo uploads small (under 4 MB per request) and upload separately as needed. Deployment does not copy local records. Use the archive procedure below for previous multi-item databases, never deploy private exports.
+
+For hosted use, the SQL adapter serializes write transactions to preserve the existing reservation and accounting rules. Test expected traffic before production rollout.
+
 ## Start on one computer
 
 Use Python 3.12. Run from the project folder on a computer with persistent storage.

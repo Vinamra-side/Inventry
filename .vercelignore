@@ -1,0 +1,8 @@
+instance/
+backups/
+.env*
+*.sqlite*
+*.db*
+.venv/
+tests/
+__pycache__/

@@ -88,3 +88,62 @@ document.querySelector('nav').addEventListener('click', event => {
 window.addEventListener('pageshow', () => {
  document.querySelector('nav .pending')?.classList.remove('pending');
 });
+
+const buyer = document.querySelector('.buyer');
+if (buyer) {
+ const form = buyer.closest('form');
+ const input = buyer.querySelector('[name=customer_name]');
+ const choice = buyer.querySelector('[name=customer]');
+ const contact = document.getElementById('contact');
+ const message = document.getElementById('match');
+ const normalize = name => name.trim().replace(/\s+/g,' ').toLowerCase();
+ const records = Array.from(choice.querySelectorAll('[data-name]'));
+ if (choice.selectedOptions[0]?.dataset.name) input.value = choice.selectedOptions[0].dataset.name;
+ function matchCustomer(reset) {
+   const name = normalize(input.value);
+   const matches = records.filter(option => normalize(option.dataset.name) === name);
+   for (const option of records) option.disabled = option.hidden = !matches.includes(option);
+   if (reset || !choice.value) choice.value = matches.length === 1 ? matches[0].value : '';
+   const current = choice.selectedOptions[0]?.dataset;
+   const creating = !!name && (!matches.length || choice.value === 'new');
+   document.getElementById('identity').hidden = !matches.length;
+   choice.required = !!matches.length;
+   contact.hidden = !creating;
+   for (const field of contact.querySelectorAll('input')) field.disabled = !creating;
+   form.elements.phone.required = choice.value === 'new';
+   message.textContent = !name ? 'Saved customers are matched by name.' :
+     creating ? (matches.length ? 'Enter a different phone number to create a separate ID.' :
+       'New customer · A customer ID will be created when you save. Contact details are optional.') :
+     current?.code ? [current.code,current.phone,current.address,current.tax].filter(Boolean).join(' · ') :
+       'Multiple customers share this name. Select the correct ID.';
+ }
+ input.addEventListener('input',()=>matchCustomer(true));
+ choice.addEventListener('change',()=>matchCustomer(false));
+ matchCustomer(false);
+ const total = document.getElementById('total');
+ if (total) {
+   function refresh() {
+     let net = 0;
+     const used = new Set();
+     for (const line of lines.children) {
+       const product = line.querySelector('[name=product]');
+       const option = product.selectedOptions[0];
+       product.setCustomValidity(product.value && used.has(product.value) ?
+         'Combine quantities for this product on one line.' : '');
+       used.add(product.value);
+       const qty = Math.round(Number(line.querySelector('[name=qty]').value)*1000);
+       const price = Math.round(Number(line.querySelector('[name=price]').value)*100);
+       line.querySelector('[name=qty]').setCustomValidity(
+         option?.value && qty > Number(option.dataset.free) ?
+           'Not enough free stock. Use Orders to queue production.' : '');
+       net += Math.round(qty*price/1000);
+     }
+     const base = net - Math.round(form.elements.discount.value*100);
+     const rate = Math.round(form.elements.rate.value*100);
+     total.value = base < 0 || rate > 10000 ? 'Check discount or tax' :
+       'Total INR '+((base + Math.round(base*rate/10000))/100).toFixed(2);
+   }
+   for (const type of ['input','change','click']) form.addEventListener(type,refresh);
+   refresh();
+ }
+}

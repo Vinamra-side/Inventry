@@ -307,6 +307,9 @@ def action(name, roles):
                 result = fn()
                 event(name + " " + str(result or ""))
                 g.db.commit()
+                if name == "direct_invoice":
+                    flash(f"Invoice F{g.b}-INV-{result:06d} saved")
+                    return redirect(f"/?tab=billing#i{result}")
                 flash(name.replace("_", " ").capitalize() + " saved")
             except (ValueError, *DB_ERRORS) as exc:
                 g.db.rollback()
@@ -377,16 +380,19 @@ def toggle():
 
 @action("customer", SALES)
 def customer():
-    phone = re.sub(r"[ ()+-]", "", field("phone"))
-    require(bool(re.fullmatch("[0-9]{7,15}", phone)), "Check phone number")
+    return create_customer(field("name"), field("phone"), field("address"))
+
+
+def create_customer(name, raw_phone, address):
+    phone = re.sub(r"[ ()+-]", "", raw_phone)
+    require(not raw_phone or bool(re.fullmatch("[0-9]{7,15}", phone)), "Check phone number")
     if len(phone) == 12 and phone.startswith("91"):
         phone = phone[2:]
-    if one("select 1 from customers where b=? and phone=?", (g.b, phone)):
+    if phone and one("select 1 from customers where b=? and phone=?", (g.b, phone)):
         require(
             request.form.get("shared") == "yes",
             "Phone already registered. Reuse the customer or confirm a shared phone.",
         )
-    name = field("name")
     require(
         not one(
             "select 1 from customers where b=? and phone=? and lower(name)=lower(?)",
@@ -396,7 +402,7 @@ def customer():
     )
     return run(
         "insert into customers(b,name,phone,address,taxid) values(?,?,?,?,?)",
-        (g.b, name, phone, field("address"), field("taxid", True)),
+        (g.b, name, phone, address, field("taxid", True)),
     ).lastrowid
 
 
@@ -525,9 +531,39 @@ def transfer():
     return p["id"]
 
 
+def resolve_customer():
+    # The write lock is already held. Recheck stale browser suggestions here.
+    selected = field("customer", True)
+    if request.endpoint == "do_order" and "customer_name" not in request.form:
+        return local("customers", field("customer"))
+    require(field("franchise") == str(g.b), "Franchise changed. Refresh and try again.")
+    name = " ".join(field("customer_name").split())
+    matches = [
+        row["id"] for row in rows("select id,name from customers where b=?", (g.b,))
+        if " ".join(row["name"].split()).casefold() == name.casefold()
+    ]
+    if selected and selected != "new":
+        require(selected in {str(i) for i in matches}, "Check the selected customer")
+        return local("customers", selected)
+    phone = field("phone", True)
+    if matches:
+        if selected != "new":
+            require(len(matches) == 1, "Select the matching customer ID")
+            existing = local("customers", matches[0])
+            require(not phone and not field("address", True) and not field("taxid", True),
+                    "Customer already exists. Refresh and select their ID.")
+            return existing
+        require(phone, "Enter a distinct phone number for this customer")
+    cid = create_customer(name, phone, field("address", True))
+    return local("customers", cid)
+
+
 @action("order", SALES)
 def order():
-    c = local("customers", field("customer"))
+    return create_order(resolve_customer())
+
+
+def create_order(c):
     items = request.form.getlist("product")
     require(0 < len(items) <= 100, "Select up to 100 products")
     oid = run(
@@ -717,6 +753,8 @@ def advance():
         == target,
         "Refresh order status",
     )
+    if target == "packed" and one("select 1 from invoices where ord=? and b=?", (oid, g.b)):
+        target = "invoiced"
     if target == "dispatched":
         for line in lines(oid):
             require(line["reserved"] == line["qty"], "Stock missing")
@@ -776,7 +814,8 @@ def return_item():
 def cancel():
     o = local("orders", field("id"))
     require(
-        o["stage"] in ("waiting", "ready", "packed"),
+        o["stage"] in ("waiting", "ready", "packed")
+        and not one("select 1 from invoices where ord=? and b=?", (o["id"], g.b)),
         "Only unbilled orders can be cancelled",
     )
     for l in lines(o["id"]):
@@ -800,6 +839,19 @@ def invoice():
             "Complete business details in Team before issuing an invoice")
     o = local("orders", field("id"))
     require(o["stage"] == "packed", "Pack before billing")
+    return issue_invoice(o)
+
+
+@action("direct_invoice", SALES)
+def direct_invoice():
+    require(g.branch["address"] and g.branch["state"], "Complete the business details in Billing first")
+    # Share the order reservation logic and the transaction with customer creation.
+    o = local("orders", create_order(resolve_customer()))
+    require(o["stage"] == "ready", "Insufficient stock. Use Orders to queue production.")
+    return issue_invoice(o)
+
+
+def issue_invoice(o):
     c = local("customers", o["customer"])
     due = date.fromisoformat(field("due"))
     require(due >= date.today(), "Due date is in the past")
@@ -824,7 +876,9 @@ def invoice():
             snapshot,
         ),
     ).lastrowid
-    run("update orders set stage='invoiced' where id=?", (o["id"],))
+    # Direct invoices still require operations to confirm packing before dispatch.
+    if o["stage"] == "packed":
+        run("update orders set stage='invoiced' where id=?", (o["id"],))
     return iid
 
 
@@ -882,15 +936,17 @@ def archive_file(id):
 
 TABS = {
     s: s
-    for s in "overview customers orders inventory roasting billing reports team".split()
+    for s in "overview orders inventory roasting billing reports team".split()
 }
 
 
 @app.get("/")
 def dashboard():
+    if request.args.get("tab") == "customers":
+        return redirect("/?tab=billing")
     tab = TABS.get(request.args.get("tab"), "overview")
     if (
-        (tab in ("customers", "billing", "reports") and not g.sales)
+        (tab in ("billing", "reports") and not g.sales)
         or (tab == "roasting" and not g.ops)
         or (tab == "team" and not g.manage)
     ):
@@ -907,20 +963,20 @@ def dashboard():
 
     if g.role == "owner":
         read("branches", "select id,name,state from branches order by id", ())
-    if tab in ("overview", "inventory", "roasting", "orders") and not (audit or delivery):
+    if tab in ("overview", "inventory", "roasting", "orders", "billing") and not (audit or delivery):
         read("products", "select * from products where b=? order by name")
     else:
         read("low", "select count(*) as n from products where b=? and stock-held<=minimum")
-    if tab in ("overview", "orders", "customers", "roasting", "inventory") and not audit:
+    if tab in ("overview", "orders", "roasting", "inventory") and not audit:
         condition = ""
         if tab in ("inventory", "roasting"):
             condition = " and o.stage='waiting'"
         elif delivery:
             condition = " and o.stage in ('invoiced','dispatched','delivered','closed')"
-        read("orders", """select o.*,c.name from orders o join customers c
+        read("orders", """select o.*,c.name,exists(select 1 from invoices i where i.ord=o.id) as billed from orders o join customers c
              on c.id=o.customer where o.b=?""" + condition + " order by o.id desc")
     if g.sales:
-        if tab in ("overview", "billing", "orders", "customers"):
+        if tab in ("overview", "billing", "orders"):
             read("bills", """select i.id,i.ord,i.issued,i.due,i.total,i.due_now,c.name,o.customer
                  from balances i join orders o on i.ord=o.id join customers c on o.customer=c.id
                  where i.b=? order by i.id desc""")
@@ -948,9 +1004,12 @@ def dashboard():
              join products p on r.dest=p.id join products s on r.src=s.id
              join users u on u.id=r.operator where r.b=? order by r.id desc""")
         read("photos", "select id,batch from photos where b=?")
-    if tab in ("customers", "orders") and g.sales and not delivery:
-        read("customers", "select id,name,phone,address from customers where b=? order by name")
-    if tab in ("customers", "billing"):
+    if tab in ("billing", "orders") and g.sales and not delivery:
+        read("customers", "select id,name,phone,address,taxid from customers where b=? order by name")
+    if tab == "billing":
+        read("packed", """select o.id,c.name,sum((l.price*l.qty+500)/1000) as net
+             from orders o join customers c on c.id=o.customer join lines l on l.ord=o.id
+             where o.b=? and o.stage='packed' group by o.id,c.name order by o.id desc""")
         read("entries", "select * from entries where b=? order by id desc")
         if PG_URL:
             # Never send complete historical invoice payloads on list pages.
@@ -958,11 +1017,11 @@ def dashboard():
                 doc->'saiko_customer_id' as customer_id,
                 json_build_object('date',bill->'date','status',bill->'status',
                     'total',bill->'total','balance',bill->'balance','currency_code',bill->'currency_code',
-                    'line_items',case when ?='billing' then bill->'line_items' end) as bill
+                    'line_items',bill->'line_items') as bill
                 from (select id,source_id,customer,invoice,status,doc,doc->'external_payload' bill
                       from (select id,source_id,customer,invoice,status,payload::jsonb doc
                             from archive where b=? offset 0) docs offset 0) invoices
-                order by source_id desc""", (tab,g.b))
+                order by source_id desc""")
         else:
             read("history", "select * from archive where b=? order by source_id desc")
     if tab == "reports":

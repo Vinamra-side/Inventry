@@ -20,7 +20,7 @@ with db:
         "insert into users(b,name,pass,role) values(1,'demo',?,'owner')",
         (generate_password_hash(pw),),
     )
-    db.execute("insert into customers values(1,1,'Alex','9999999999','Delhi','')")
+    db.execute("insert into customers(b,name,phone,address,taxid) values(1,'Alex','9999999999','Delhi','')")
     db.execute(
         "insert into archive(b,source_id,customer,invoice,status,payload) values(1,8,'Alex','INV-08','historical',?)",
         (json.dumps({"saiko_customer_id": 1, "external_payload": {
@@ -54,7 +54,6 @@ with sync_playwright() as w:
     p.click("button[type=submit]")
     for t in [
         "Overview",
-        "Customers",
         "Inventory",
         "Orders",
         "Billing",
@@ -72,8 +71,6 @@ with sync_playwright() as w:
             assert p.is_visible("form[action='/do/start_roast']")
             p.click('a[href="#catalogue"]')
             assert p.is_visible("form[action='/do/product']")
-        if t == "Customers":
-            assert p.get_by_text("Imported invoice INV-08").is_visible()
         if t == "Billing":
             p.get_by_text("Invoice items (1)").click()
             assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
@@ -95,7 +92,8 @@ with sync_playwright() as w:
     assert p.eval_on_selector("main img", "img=>img.naturalWidth") > 0
     p.click("#menu")
     p.locator("nav").get_by_text("Orders").click()
-    p.select_option("[name=customer]", "1")
+    p.fill("[name=customer_name]", "alex")
+    assert p.input_value("[name=customer]") == "1"
     p.select_option("[name=product]", "2")
     p.fill("[name=qty]", "1")
     p.click("#add")
@@ -109,6 +107,20 @@ with sync_playwright() as w:
     p.click('a:text("View balance")')
     assert "375.00" in p.inner_text("main")
 
+    assert not p.locator("nav").get_by_text("Customers", exact=True).count()
+    p.fill("[name=customer_name]", "Market Cafe")
+    assert "New customer" in p.inner_text("#match")
+    p.fill("#contact [name=phone]", "8888888888")
+    p.select_option("#compose [name=product]", "3")
+    p.fill("#compose [name=qty]", "2")
+    assert "250.00" in p.inner_text("#total")
+    p.click("#compose button:text('Create invoice')")
+    p.wait_for_selector("#i2")
+    assert "Market Cafe" in p.text_content("#i2")
+    p.fill("[name=customer_name]", "MARKET  cafe")
+    assert "8888888888" in p.inner_text("#match")
+    assert p.input_value("[name=customer]") == "2"
+    assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors, errors
     print("BROWSER OK")
     b.close()

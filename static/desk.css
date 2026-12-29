@@ -192,3 +192,19 @@ nav a.pending::after{content:"";margin-left:auto;width:13px;height:13px;border-r
  nav a.pending::after{animation:rotate-indicator .65s linear infinite}
  @keyframes rotate-indicator{to{transform:rotate(1turn)}}
 }
+#compose form{display:grid;grid-template-columns:minmax(200px,1fr) minmax(0,2fr);align-items:start;gap:24px}
+.buyer,.invoice-fields{min-width:0}
+.buyer label{margin-bottom:10px}
+#match{color:var(--muted);font-size:13px}
+#compose .line{padding:0;border:0;flex-wrap:nowrap;gap:8px}
+#compose .line label{flex:1 1 100px}
+#compose .line label:first-child{flex:2 1 190px}
+#compose #add{margin:12px 0 16px}
+.charges,.invoice-footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.charges label{flex-basis:130px}
+.invoice-footer{grid-column:1/-1;border-top:1px solid var(--border);padding-top:18px}
+.invoice-footer p{margin:0 auto 0 0;color:var(--muted);max-width:380px;font-size:13px}
+#total{font-weight:800;font-size:18px}
+button:disabled{opacity:.55;cursor:not-allowed}
+@media(max-width:1200px){#compose form{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){#compose .line{flex-wrap:wrap}#compose .line label:first-child{flex-basis:100%}}

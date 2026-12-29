@@ -84,7 +84,6 @@ class Flow(unittest.TestCase):
     def tabs(self):
         for t in [
             "overview",
-            "customers",
             "orders",
             "billing",
             "inventory",
@@ -170,6 +169,51 @@ class Flow(unittest.TestCase):
             self.assertEqual(self.c.get(path).status_code, 404)
         self.post("entry", id=1, kind="payment", ref="no", amount=1, code=404)
 
+    def test_direct_invoice(self):
+        self.seed()
+        self.assertEqual(self.c.get("/?tab=customers").location, "/?tab=billing")
+        self.login("sales")
+        args = dict(franchise=1, price="125", product=1, qty=1,
+                    discount=5, rate=5, due="2099-01-01")
+        token = secrets.token_hex(16)
+        self.post("direct_invoice", customer_name="New Shop", token=token, **args)
+        self.post("direct_invoice", customer_name="New Shop", token=token, fail=True, **args)
+        self.assertEqual(self.scalar("select total from invoices"), 12600)
+        self.assertEqual(self.scalar("select stage from orders where id=2"), "ready")
+        self.assertEqual(self.scalar("select held from products where id=1"), 1000)
+        self.post("cancel", id=2, fail=True)
+        self.post("direct_invoice", customer_name="  NEW   shop ", **args)
+        self.assertEqual(self.scalar("select count(*) from customers"), 2)
+        self.assertEqual(self.scalar("select count(distinct customer) from orders where id>1"), 1)
+        self.post("direct_invoice", customer_name="Other", fail=True, **dict(args, qty=500))
+        self.assertEqual(self.scalar("select count(*) from customers"), 2)
+        self.assertEqual(self.scalar("select count(*) from invoices"), 2)
+        self.assertEqual(self.scalar("select count(*) from orders"), 3)
+        self.assertEqual(self.scalar("select held from products where id=1"), 2000)
+        self.login("ops")
+        self.post("direct_invoice", code=403)
+        self.post("advance", id=2, target="dispatched", tracking="a", fail=True)
+        self.post("advance", id=2, target="packed")
+        self.assertEqual(self.scalar("select stage from orders where id=2"), "invoiced")
+        self.post("advance", id=2, target="dispatched", tracking="b")
+        self.assertEqual(self.scalar("select stock from products where id=1"), 9000)
+        self.assertEqual(self.scalar("select held from products where id=1"), 1000)
+
+    def test_similar_names(self):
+        self.seed()
+        args = dict(franchise=1, customer_name="Alex", price=100, product=1, qty=1,
+                    discount=0, rate=0, due="2099-01-01")
+        self.post("direct_invoice", customer="new", phone="9999999999", fail=True, **args)
+        self.post("direct_invoice", customer="new", phone="8888888888", **args)
+        self.post("direct_invoice", fail=True, **args)
+        self.post("direct_invoice", customer=2, **args)
+        self.assertEqual(self.scalar("select count(*) from customers"), 2)
+        self.assertEqual(self.scalar("select count(*) from orders where customer=2"), 2)
+        self.post("switch", id=2)
+        self.post("direct_invoice", customer=2, fail=True, **args)
+        self.post("direct_invoice", customer=2, fail=True, **dict(args, franchise=2))
+        self.assertEqual(self.scalar("select count(*) from customers where b=2"), 0)
+
     def test_guard(self):
         self.seed()
         self.assertEqual(self.c.post("/do/stock").status_code, 400)
@@ -181,12 +225,12 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.c.get("/?tab=billing").status_code, 403)
         self.login("other")
         self.post("stock", id=1, kind="receive", qty=10, reason="test", code=404)
-        self.assertNotIn(b"Alex", self.c.get("/?tab=customers").data)
+        self.assertNotIn(b"Alex", self.c.get("/?tab=billing").data)
         self.assertEqual(self.scalar("select stock from products where id=1"), 10000)
 
     def test_switching_pages_keeps_alerts_scoped(self):
         self.post("product", name="Low test", kind="green", unit="kg", price=100, minimum=1)
-        for tab in ("overview", "inventory", "roasting", "team", "customers", "reports", "orders", "billing"):
+        for tab in ("overview", "inventory", "roasting", "team", "reports", "orders", "billing"):
             page = self.c.get("/?tab=" + tab)
             self.assertEqual(page.status_code, 200)
             self.assertIn("Low stock · 1", page.get_data(as_text=True))

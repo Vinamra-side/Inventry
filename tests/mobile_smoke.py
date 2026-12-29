@@ -15,7 +15,7 @@ from PIL import Image
 db = connect()
 pw = secrets.token_urlsafe()
 with db:
-    db.execute("insert into branches values(1,'Test Roastery','Delhi','Main St','')")
+    db.execute("insert into branches values(1,'Test Roastery','','','')")
     db.execute(
         "insert into users(b,name,pass,role) values(1,'demo',?,'owner')",
         (generate_password_hash(pw),),
@@ -71,7 +71,11 @@ with sync_playwright() as w:
             assert p.is_visible("form[action='/do/start_roast']")
             p.click('a[href="#catalogue"]')
             assert p.is_visible("form[action='/do/product']")
+        if t == "Team":
+            assert p.locator("form[action='/do/profile']").count() == 1
         if t == "Billing":
+            assert not p.locator("form[action='/do/profile']").count()
+            assert p.locator("#compose button[type=submit], #compose button:not([type])").last.is_enabled()
             p.get_by_text("Invoice items (1)").click()
             assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t

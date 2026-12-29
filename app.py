@@ -835,8 +835,6 @@ def totals(items, discount, rate):
 
 @action("invoice", SALES)
 def invoice():
-    require(g.branch["address"] and g.branch["state"],
-            "Complete business details in Team before issuing an invoice")
     o = local("orders", field("id"))
     require(o["stage"] == "packed", "Pack before billing")
     return issue_invoice(o)
@@ -844,7 +842,6 @@ def invoice():
 
 @action("direct_invoice", SALES)
 def direct_invoice():
-    require(g.branch["address"] and g.branch["state"], "Complete the business details in Billing first")
     # Share the order reservation logic and the transaction with customer creation.
     o = local("orders", create_order(resolve_customer()))
     require(o["stage"] == "ready", "Insufficient stock. Use Orders to queue production.")

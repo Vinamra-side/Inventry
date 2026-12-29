@@ -174,18 +174,10 @@
 {% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
 {% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% else %}{{empty('roasting','No batches yet')}}{% endfor %}</article></section>
 {% elif tab=='billing' %}
-{% set configured=g.branch.address and g.branch.state %}
-{% if not configured %}
-<article>{{heading('One-time setup','Business details','team')}}
-{% if g.manage %}<p>Add your business address and state to enable invoices.</p>
-{% call form('profile') %}{{address(g.branch)}}<button>Save business details</button>{% endcall %}
-{% else %}<p>Ask your franchise admin to complete the business address and state to enable invoices.</p>{% endif %}
-</article>
-{% endif %}
 {% if packed %}<article>{{heading('Ready for billing','Packed orders','orders')}}
 {% for o in packed %}
 <details><summary>Order #{{o.id}} · {{o.name}} · INR {{o.net|money}}</summary>
-{% call form('invoice',o.id) %}{{inp('due','Due date','date',today)}}{{inp('discount','Discount INR','number',0)}}{{inp('rate','Tax %','number',0)}}<output data-net="{{o.net}}"></output><button {% if not configured %}disabled{% endif %}>Issue invoice</button>{% endcall %}</details>
+{% call form('invoice',o.id) %}{{inp('due','Due date','date',today)}}{{inp('discount','Discount INR','number',0)}}{{inp('rate','Tax %','number',0)}}<output data-net="{{o.net}}"></output><button>Issue invoice</button>{% endcall %}</details>
 {% endfor %}</article>{% endif %}
 <article id="compose">{{heading('New invoice','Create invoice','billing')}}
 {% call form('direct_invoice') %}
@@ -196,7 +188,7 @@
 <div class="charges">{{inp('due','Due date','date',today)}}{{inp('discount','Discount INR','number',0)}}{{inp('rate','Tax %','number',0)}}</div>
 </div>
 <div class="invoice-footer"><p>Stock is reserved now and deducted at dispatch. Confirm packing in Orders.</p>
-<output id="total" aria-live="polite">Total INR 0.00</output><button {% if not configured %}disabled{% endif %}>Create invoice</button></div>
+<output id="total" aria-live="polite">Total INR 0.00</output><button>Create invoice</button></div>
 {% endcall %}</article>
 <article class="list">{{heading('Billing','Invoices','billing')}}<input aria-label="Search {{tab}}" id="search" type="search" placeholder="Invoice, customer or order">
 {% for i in bills %}<section class="batch" data-search id="i{{i.id}}"><small>Order #{{i.ord}} · {{cid(i.customer)}} · {{i.name}}</small><h2>{{pdf(i)}} <mark>{{'Refund due' if i.due_now<0 else 'Settled' if not i.due_now else 'Overdue' if i.due<today else 'Open'}}</mark></h2>

@@ -43,8 +43,11 @@ def document(inv, entry=None):
     for label, party in [("From", data["seller"]), ("Bill to", data["buyer"])]:
         y -= 10
         row(label + " - " + party["name"], "", True)
-        row(party["address"])
-        row(party.get("state") or party.get("phone", ""))
+        if party.get("address"):
+            row(party["address"])
+        contact = party.get("state") or party.get("phone")
+        if contact:
+            row(contact)
         if party["taxid"]:
             row("Tax ID " + party["taxid"])
     row("Customer F%d-C%05d" % (inv["b"], data["buyer"]["id"]))

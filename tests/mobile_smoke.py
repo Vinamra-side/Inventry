@@ -78,7 +78,22 @@ with sync_playwright() as w:
             assert not p.locator("form[action='/do/profile']").count()
             assert p.locator("#compose button[type=submit], #compose button:not([type])").last.is_enabled()
             p.click("a:text('Back to orders')")
+            # Check the diagonal transition before navigation replaces the document.
+            p.emulate_media(reduced_motion="no-preference")
+            p.evaluate("""document.addEventListener('click', () => {
+                const pill = document.querySelector('.sales-tabs .tab-glide');
+                sessionStorage.setItem('historyGlide', String(
+                    pill?.parentElement.textContent.trim() === 'History' &&
+                    pill.getAnimations().length === 1
+                ));
+            }, {once:true})""")
             p.click(".sales-tabs a:text('History')")
+            p.wait_for_selector(".sales-tabs a[aria-current]:text('History')")
+            assert p.evaluate("sessionStorage.getItem('historyGlide')") == "true"
+            p.wait_for_selector(".sales-tabs .tab-glide", state="detached")
+            p.hover(".sales-tabs a:text('Active orders')")
+            assert p.evaluate("""Array.from(document.querySelectorAll('.sales-tabs a'))
+                .filter(a => getComputedStyle(a).backgroundColor !== 'rgba(0, 0, 0, 0)').length""") == 1
             p.get_by_text("Invoice items (1)").click()
             assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t

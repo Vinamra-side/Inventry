@@ -301,7 +301,15 @@ if (buyer) {
      total.value = base < 0 || rate > 10000 ? 'Check discount or tax' :
        'Total INR '+((base + Math.round(base*rate/10000))/100).toFixed(2);
    }
-   for (const type of ['input','change','click']) form.addEventListener(type,refresh);
+   // Numeric fields already update on input. Replacing the button text on
+   // blur can swallow the following tap in mobile WebKit.
+   form.addEventListener('input',refresh);
+   form.addEventListener('change',e=>{
+     if(e.target.matches('select,input[type=checkbox]'))refresh();
+   });
+   form.addEventListener('click',e=>{
+     if(e.target.closest('#add,[data-remove],[data-restore]'))refresh();
+   });
    refresh();
  }
 }

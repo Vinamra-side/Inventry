@@ -1,44 +1,63 @@
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-  // Remember only the outgoing tab index. Navigation is never delayed.
+  // Move one background immediately, then resume only the remaining motion
+  // if a fast server response replaces this document mid-transition.
   for (const group of document.querySelectorAll('.sales-tabs,.periods')) {
     const tabs = Array.from(group.querySelectorAll('a'));
     const current = group.querySelector('a[aria-current]');
-    if (!current) continue;
+    if (!current || !current.animate) continue;
     const key = 'saiko-pill-' + group.className;
+    const duration = 290;
+    const pill = document.createElement('span');
+    pill.className = 'tab-glide';
+    pill.setAttribute('aria-hidden','true');
+    let animation, timeout;
+    function reset() {
+      clearTimeout(timeout);
+      animation?.cancel();
+      pill.remove();
+      group.classList.remove('moving');
+      for (const tab of tabs) tab.classList.remove('gliding');
+    }
+    function glide(source, target, elapsed) {
+      const from = source.getBoundingClientRect();
+      const to = target.getBoundingClientRect();
+      reset();
+      if (!to.width || !to.height || reduced.matches || elapsed >= duration) return;
+      group.classList.add('moving');
+      target.classList.add('gliding');
+      target.append(pill);
+      animation = pill.animate([
+        {transform:'translate('+(from.x-to.x)+'px,'+(from.y-to.y)+'px) scale('+
+          from.width/to.width+','+from.height/to.height+')'},
+        {transform:'none'}
+      ],{duration,delay:-elapsed,easing:'cubic-bezier(.2,.75,.25,1)'});
+      if (target === current) animation.onfinish = reset;
+      else timeout = setTimeout(reset,8000);
+    }
     let previous;
     try {
       previous = JSON.parse(sessionStorage.getItem(key));
       sessionStorage.removeItem(key);
     } catch {}
+    if (previous?.destination === location.search && tabs[previous.index]) {
+      glide(tabs[previous.index], current, Math.max(0,Date.now()-previous.time));
+    }
     group.addEventListener('click', event => {
       const target = event.target.closest('a');
-      if (!target || reduced.matches || event.defaultPrevented || event.button ||
+      if (!target || event.defaultPrevented || event.button ||
           event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (target === current || reduced.matches) { reset(); return; }
+      const time = Date.now();
+      glide(pill.isConnected ? pill : current, target, 0);
       try {
         sessionStorage.setItem(key,JSON.stringify({
-          index:tabs.indexOf(current), destination:target.search, time:Date.now()
+          index:tabs.indexOf(current), destination:target.search, time
         }));
       } catch {}
     });
-    if (reduced.matches || !current.animate || previous?.destination !== location.search ||
-        Date.now()-previous.time > 10000 || !tabs[previous.index] || tabs[previous.index]===current) continue;
-    const from = tabs[previous.index].getBoundingClientRect();
-    const to = current.getBoundingClientRect();
-    if (!to.width || !to.height) continue;
-    const pill = document.createElement('span');
-    pill.className = 'tab-glide';
-    pill.setAttribute('aria-hidden','true');
-    current.classList.add('gliding');
-    current.append(pill);
-    const glide = pill.animate([
-      {transform:'translate('+(from.x-to.x)+'px,'+(from.y-to.y)+'px) scale('+
-        from.width/to.width+','+from.height/to.height+')'},
-      {transform:'none'}
-    ],{duration:215,easing:'cubic-bezier(.2,.75,.25,1)'});
-    const finish = () => { pill.remove(); current.classList.remove('gliding'); };
-    glide.onfinish = glide.oncancel = finish;
+    window.addEventListener('pageshow',event => { if (event.persisted) reset(); });
   }
 
   for (const menu of document.querySelectorAll('header .popover')) {

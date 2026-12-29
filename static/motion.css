@@ -9,8 +9,17 @@
   .ledger-heading .find:focus-within,.ledger-heading .find:has(input:not(:placeholder-shown)) {max-width:430px}
 }
 .sales-tabs,.periods {isolation:isolate}
-:is(.sales-tabs,.periods) a[aria-current].gliding {
-  position:relative;background:transparent;box-shadow:none;
+/* Touch browsers may retain :hover after tapping. Only one tab gets a fill. */
+:is(.sales-tabs,.periods) a:not([aria-current]):hover,
+:is(.sales-tabs,.periods).moving a {
+  background:transparent;box-shadow:none;color:var(--muted);
+}
+:is(.sales-tabs,.periods).moving a.gliding {
+  position:relative;color:var(--accent);background:transparent;
+}
+.sales-tabs a,.periods a {-webkit-tap-highlight-color:transparent}
+@media (hover:hover) and (pointer:fine) {
+  :is(.sales-tabs,.periods) a:not([aria-current]):hover {color:var(--accent)}
 }
 .tab-glide {
   position:absolute;inset:0;pointer-events:none;z-index:-1;border-radius:inherit;

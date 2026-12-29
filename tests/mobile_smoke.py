@@ -142,6 +142,21 @@ with sync_playwright() as w:
     p.fill("#search", "market")
     assert p.is_visible("#i2") and p.is_hidden("#i1")
     assert "Market Cafe" in p.text_content("#i2")
+    p.context.add_init_script("window.print = () => window.printCount = (window.printCount || 0) + 1")
+    with p.expect_popup() as popup:
+        p.click("#i2 .print-invoice")
+    invoice = popup.value
+    invoice.wait_for_load_state()
+    assert invoice.evaluate("window.printCount") == 1
+    invoice.click("nav button")
+    assert invoice.evaluate("window.printCount") == 2
+    assert invoice.evaluate("document.documentElement.scrollWidth<=innerWidth")
+    invoice.emulate_media(media="print")
+    assert not invoice.is_visible("nav")
+    assert "Market Cafe" in invoice.inner_text("main")
+    assert "INR 250.00" in invoice.inner_text("footer")
+    invoice.close()
+
     p.click(".primary-order")
     p.fill("[name=customer_name]", "MARKET  cafe")
     assert "8888888888" in p.inner_text("#match")

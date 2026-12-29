@@ -165,7 +165,7 @@ class Flow(unittest.TestCase):
             disposition="restock",
             code=404,
         )
-        for path in ("/pdf/1", "/photo/1"):
+        for path in ("/pdf/1", "/invoices/1/print", "/photo/1"):
             self.assertEqual(self.c.get(path).status_code, 404)
         self.post("entry", id=1, kind="payment", ref="no", amount=1, code=404)
 
@@ -179,6 +179,15 @@ class Flow(unittest.TestCase):
         self.post("direct_invoice", customer_name="New Shop", token=token, **args)
         self.post("direct_invoice", customer_name="New Shop", token=token, fail=True, **args)
         self.assertEqual(self.scalar("select total from invoices"), 12600)
+        with self.db:
+            self.db.execute("update branches set name='Renamed business' where id=1")
+        preview = self.c.get("/invoices/1/print")
+        self.assertEqual(preview.status_code, 200)
+        for value in (b"F1-INV-000001", b"New Shop", b"126.00", b"2099-01-01"):
+            self.assertIn(value, preview.data)
+        self.assertNotIn(b"Renamed business", preview.data)
+        for view in ("invoices", "payments", "active"):
+            self.assertIn(b'/invoices/1/print', self.c.get("/?tab=orders&view=" + view).data)
         self.assertEqual(self.scalar("select stage from orders where id=2"), "ready")
         self.assertEqual(self.scalar("select held from products where id=1"), 1000)
         self.post("cancel", id=2, fail=True)
@@ -191,6 +200,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.scalar("select count(*) from orders"), 3)
         self.assertEqual(self.scalar("select held from products where id=1"), 2000)
         self.login("ops")
+        self.assertEqual(self.c.get("/invoices/1/print").status_code, 403)
         self.post("direct_invoice", code=403)
         self.post("advance", id=2, target="dispatched", tracking="a", fail=True)
         self.post("advance", id=2, target="packed")

@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{number}}</title>
+  <link rel="stylesheet" href="/static/invoice.css">
+  <script defer src="/static/invoice.js"></script>
+</head>
+<body>
+<nav><a href="/pdf/{{inv.id}}">Open PDF</a><button type="button">Print invoice</button></nav>
+<main>
+  <header><div><strong>SAIKO</strong><h1>Invoice</h1></div>
+    <div><b>{{number}}</b><br>Order #{{inv.ord}}<br>Issued {{inv.issued}}<br>Due {{inv.due}}</div>
+  </header>
+  <section>
+    {% for label,party in [('From',data.seller),('Bill to',data.buyer)] %}
+    <div><small>{{label}}</small><b>{{party.name}}</b>
+      {% if party.address %}<div>{{party.address}}</div>{% endif %}
+      {% if party.state %}<div>{{party.state}}</div>{% endif %}
+      {% if party.phone %}<div>{{party.phone}}</div>{% endif %}
+      {% if party.taxid %}<div>Tax ID {{party.taxid}}</div>{% endif %}
+      {% if loop.last %}<div>Customer F{{inv.b}}-C{{'%05d'|format(party.id)}}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </section>
+  <table>
+    <thead><tr><th>Item</th><th>Quantity</th><th>Unit price (INR)</th><th>Amount (INR)</th></tr></thead>
+    <tbody>
+    {% for line in data['items'] %}
+    <tr><td>{{line.name}}</td><td>{{line.qty|qty}} {{line.unit}}</td><td>{{line.price|money}}</td>
+      <td>{{((line.qty * line.price + 500) // 1000)|money}}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <footer>
+    <div>Subtotal <span>{{inv.net|money}}</span></div>
+    <div>Discount <span>{{'−' if inv.discount}}{{inv.discount|money}}</span></div>
+    <div>Tax ({{'%g'|format(inv.taxrate/100)}}%) <span>{{inv.tax|money}}</span></div>
+    <div>Invoice total <span>INR {{inv.total|money}}</span></div>
+  </footer>
+</main>
+</body>
+</html>

@@ -364,3 +364,5 @@ td{font-variant-numeric:tabular-nums}
 .member form+form{padding-top:16px;margin-top:16px;border-top:1px solid var(--border)}
 .member button,.location button{white-space:normal;overflow-wrap:anywhere}
 #security:target{outline:2px solid var(--accent);outline-offset:4px}
+a.print-invoice,.bill-actions a.print-invoice{display:inline-flex;align-items:center;min-height:44px;padding:8px 16px;background:var(--soft);color:var(--accent);border-radius:10px;font-weight:800}
+a.print-invoice:hover{box-shadow:inset 0 0 0 1px currentColor}

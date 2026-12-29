@@ -970,6 +970,15 @@ def entry():
     return eid
 
 
+@app.get("/invoices/<int:id>/print")
+def print_invoice(id):
+    if not g.sales:
+        abort(403)
+    inv = local("invoices", id)
+    return render_template("print_invoice.html", inv=inv, data=json.loads(inv["details"]),
+                           number=f"F{g.b}-INV-{id:06d}")
+
+
 @app.get("/pdf/<int:id>")
 @app.get("/pdf/<int:id>/<int:entry_id>")
 def pdf(id, entry_id=None):

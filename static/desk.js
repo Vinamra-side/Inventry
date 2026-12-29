@@ -73,3 +73,6 @@ for(const t of all('table')){
  for(const row of t.rows)for(const cell of row.cells)cell.dataset.label=heads[cell.cellIndex];
  t.classList.add('cards');
 }
+document.querySelector('a[href="#catalogue"]')?.addEventListener('click',()=>{
+ document.getElementById('catalogue').open=true;
+});

@@ -47,7 +47,11 @@ with sync_playwright() as w:
     p.goto("http://127.0.0.1:%s/login" % server.server_port)
     p.fill("[name=name]", "demo")
     p.fill("[name=password]", pw)
-    p.click("button")
+    p.click("#reveal")
+    assert p.get_attribute("[name=password]", "type") == "text"
+    p.click("#reveal")
+    assert p.get_attribute("[name=password]", "type") == "password"
+    p.click("button[type=submit]")
     for t in [
         "Overview",
         "Customers",
@@ -56,10 +60,18 @@ with sync_playwright() as w:
         "Billing",
         "Reports",
         "Team",
+        "Deliveries",
+        "Stock history",
         "Roasting",
     ]:
         p.click("#menu")
         p.locator("nav").get_by_text(t, exact=True).click()
+        if t in ("Deliveries", "Stock history"):
+            assert p.inner_text("h1") == t
+        if t == "Inventory":
+            assert p.is_visible("form[action='/do/start_roast']")
+            p.click('a[href="#catalogue"]')
+            assert p.is_visible("form[action='/do/product']")
         if t == "Customers":
             assert p.get_by_text("Imported invoice INV-08").is_visible()
         if t == "Billing":

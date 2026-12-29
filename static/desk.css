@@ -81,10 +81,6 @@ th,td{border-bottom:1px solid var(--border);text-align:left;padding:14px 8px;whi
 td:first-child{font-weight:700;white-space:normal;min-width:100px}tr:last-child td{border:0}
 .period{display:inline-block;padding:12px;border-radius:10px}
 [data-start]{font-size:24px;font-variant-numeric:tabular-nums}
-.auth-page{background:var(--auth);display:grid;min-height:100vh;min-height:100dvh;place-items:center;padding:24px}
-.auth-card{margin:0;padding:36px;width:min(440px,100%);min-width:0;border-radius:24px;background:var(--card);box-shadow:0 20px 60px #00000014}
-.auth-logo{width:150px;height:70px;display:block;object-fit:contain;margin-bottom:24px}
-.auth-card h1{font-size:38px}.auth-card .subtitle{margin-bottom:14px}.auth-card form{display:grid;margin:0;gap:13px}.auth-card button{margin-top:7px}
 @media(max-width:1220px){.panels{grid-template-columns:1fr}}
 @media(max-width:960px){
  :root{--rail:0px}
@@ -102,12 +98,91 @@ td:first-child{font-weight:700;white-space:normal;min-width:100px}tr:last-child 
  .subtitle{margin-bottom:22px}.stats{grid-template-columns:1fr;gap:10px}.panels{gap:16px}
  article,.stat{padding:18px}.stat b{font-size:32px;margin-top:12px}
  input,select,button{font-size:16px}form>select,form label,form button,.line{width:100%;flex-basis:100%!important}
- .line{gap:10px}.auth-card{padding:32px}.period{padding:11px 8px}
+ .line{gap:10px}.period{padding:11px 8px}
  table.cards,table.cards tbody,table.cards tr{display:block}table.cards thead,table.cards tr:has(th){display:none}
  table.cards tr{padding:14px 0;border-bottom:1px solid var(--border)}
  table.cards td,table.cards td:first-child{display:grid;grid-template-columns:34% 1fr;align-items:center;justify-items:start;white-space:normal;gap:6px;border:0;padding:6px 0;font-size:14px;min-width:0}
  table.cards td:before{content:attr(data-label);font-weight:500;color:var(--muted);font-size:12px}
 }
-@media(max-width:355px){.mobile img{width:52px}header{gap:4px}.auth-card{padding:24px}}
+@media(max-width:355px){.mobile img{width:52px}header{gap:4px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media print{aside,header,form,button{display:none!important}main{margin:0;padding:0}article{overflow:visible;box-shadow:none}}
+
+/* Workspace page headers and panels */
+.page-head,.row,.stock-card-top{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.page-head{align-items:end;margin-bottom:30px;flex-wrap:wrap}
+.page-head .subtitle{margin:0}
+.page-head small,.panel-head small{font-size:10px;letter-spacing:.17em}
+.button{display:inline-flex;justify-content:center;align-items:center;background:var(--pink);color:white;border-radius:11px;padding:12px 17px;font-size:14px;font-weight:700;min-height:44px}
+.button.secondary{background:var(--card);border:1px solid var(--border);color:var(--accent)}
+.button:hover{background:var(--accent);color:var(--card);text-decoration:none}
+.panel-head:has(h2){margin:0 0 18px}
+.panel-head h2{margin-bottom:0}
+.panel-head i{width:38px;height:38px}
+.count-pill{background:var(--soft);color:var(--accent);border-radius:999px;padding:6px 10px;font-size:11px;font-weight:700;white-space:nowrap}
+.overview .stats{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.stat b{line-height:1.08;font-size:clamp(27px,2.6vw,38px)}
+.empty{text-align:center;display:grid;justify-items:center;align-content:center;gap:14px;min-height:148px;color:var(--muted)}
+.empty i{width:48px;height:48px;border-radius:16px}
+.meta,.stock-number span,.stack p,.batch p,.row p{font:normal 13px/1.5 "DM Sans",sans-serif;color:var(--muted)}
+.split,.pair{display:grid;grid-template-columns:minmax(290px,.8fr) minmax(0,1.35fr);align-items:start;gap:20px;margin:16px 0}
+.pair{grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:16px}
+.split>article,.pair>article,.pair>details{margin:0}
+.stack form{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+.stack button,.stack .button{width:100%}
+.row,.batch{border-top:1px solid var(--border);padding:18px 0}
+.row{align-items:start;justify-content:start}
+.row form{margin:0 0 0 auto}
+.row h3,.row p{margin:4px 0}
+.batch h2{font-size:19px}
+tr:target,.batch:target{background:var(--soft)}
+td{vertical-align:top;white-space:normal}
+td p{margin:0 0 6px}
+td details{padding:0 10px;margin-top:5px}
+td summary{font-size:13px}
+td form{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);margin-top:8px}
+.history td:last-child{min-width:210px;max-width:300px}
+.new-order form{display:grid;grid-template-columns:minmax(180px,.8fr) minmax(0,1.7fr);align-items:start}
+.new-order .line{border:0;padding:0;gap:8px;flex-wrap:nowrap}
+.new-order .line label{flex:1 1 90px}
+.new-order .line label:first-child{flex:2 1 150px}
+#add{grid-column:2;justify-self:start}
+.new-order form>button:last-child{grid-column:2;justify-self:end;grid-row:2}
+.new-order #add{grid-row:2}
+.periods{display:flex;flex-wrap:wrap;gap:5px;margin:0 0 18px}
+.reports .stat b{font-size:clamp(22px,2vw,30px)}
+/* Inventory catalog */
+.stock-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:12px}
+.stock-card{border:1px solid var(--border);border-radius:15px;padding:15px}
+.stock-card:hover{border-color:var(--logo)}
+.stock-card.is-low{background:var(--warn-bg)}
+.stock-card-top{margin-bottom:13px}
+.stock-card-top i{height:30px;width:30px;font-size:12px;font-weight:800}
+.stock-card strong{font-size:13px}
+.stock-number{margin-top:13px;font:700 28px Manrope,sans-serif}
+.stock-card .meta{font-size:12px;margin-top:4px}
+@media(max-width:1160px){
+ .new-order form{display:flex}
+ .new-order #add{margin-right:auto}
+ .overview .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:800px){
+ .split,.pair{grid-template-columns:minmax(0,1fr)}
+ .new-order .line{flex-wrap:wrap}
+ .page-head{margin-bottom:22px}
+ .history td:last-child{max-width:none;min-width:0}
+}
+@media(max-width:660px){
+ .page-head .button{width:100%}
+ .overview .stats{gap:10px}
+ .overview .stat{padding:14px;font-size:12px}
+ .overview .stat b{font-size:24px}
+ .overview .stat small{font-size:9px;letter-spacing:.1em}
+ table.cards td:has(form),table.cards td:has(details){display:block}
+ table.cards td:has(form):before,table.cards td:has(details):before{display:none}
+ table.cards td p{grid-column:2}
+ .row{flex-wrap:wrap}
+ .row>div{flex:1;min-width:0}
+ .row form{width:100%}
+ .new-order .line+.line{border-top:1px solid var(--border);padding-top:12px}
+}

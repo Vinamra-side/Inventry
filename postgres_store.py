@@ -22,9 +22,11 @@ class Store:
             return
         with self.db.cursor() as c:
             # Transaction-local for compatibility with transaction pooling.
-            c.execute("SET LOCAL search_path TO saiko_v1")
-            c.execute("SET LOCAL TIME ZONE 'UTC'")
-            c.execute("SET LOCAL lock_timeout = '8s'")
+            c.execute(
+                "SET LOCAL search_path TO saiko_v1; "
+                "SET LOCAL TIME ZONE 'UTC'; "
+                "SET LOCAL lock_timeout = '8s'"
+            )
 
     def execute(self, sql, args=()):
         self.ensure_transaction()

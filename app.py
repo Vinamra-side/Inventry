@@ -17,9 +17,7 @@ from flask import (
     send_file,
 )
 from werkzeug.security import generate_password_hash, check_password_hash
-from PIL import Image, ImageOps, UnidentifiedImageError
 from blend_recipes import blend_components
-from documents import document
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("SAIKO_HOME", ROOT / "instance")).resolve()
@@ -198,10 +196,15 @@ def guard():
         return "Persistent storage required. Set SAIKO_DATABASE_URL and follow the hosted setup guide.", 503
     if not app.secret_key:
         return "Set a stable SECRET_KEY of at least 32 random characters.", 503
+    # A signed session supplies the form token. Only submission needs storage.
+    if request.endpoint == "login" and request.method in ("GET", "HEAD"):
+        return
+    if request.method in ("GET", "HEAD") and not session.get("uid"):
+        return redirect("/login")
     if PG_URL:
         try:
             g.db = connect()
-            if not one("SELECT to_regclass('saiko_v1.users')")[0] and not initialize_hosted():
+            if request.endpoint == "login" and not one("SELECT to_regclass('saiko_v1.users')")[0] and not initialize_hosted():
                 return "Database setup required. Run python manage.py setup from a trusted computer.", 503
         except psycopg2.Error:
             return "Persistent database unavailable. Verify the hosted database settings.", 503
@@ -239,7 +242,10 @@ def close(error):
 def headers(r):
     r.headers.update(
         {
-            "Cache-Control": "no-store",
+            "Cache-Control": (
+                "public, max-age=86400" if request.endpoint == "static"
+                and r.status_code in (200, 304) else "no-store"
+            ),
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'; object-src 'none'",
             "Referrer-Policy": "no-referrer",
@@ -596,6 +602,8 @@ def complete():
 
 @action("photos", OPS)
 def photos():
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
     batch = local("batches", field("id"))
     require(batch["status"] == "review", "Complete roasting before uploading")
     files = request.files.getlist("images")
@@ -837,6 +845,8 @@ def entry():
 @app.get("/pdf/<int:id>")
 @app.get("/pdf/<int:id>/<int:entry_id>")
 def pdf(id, entry_id=None):
+    from documents import document
+
     if not g.sales:
         abort(403)
     inv = local("balances", id)

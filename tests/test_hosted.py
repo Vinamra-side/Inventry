@@ -29,3 +29,18 @@ res = app.test_client().get('/login')
 assert res.status_code == 503 and b'SECRET_KEY' in res.data
 """
             subprocess.run([sys.executable, "-B", "-c", script], env=env, cwd=root, check=True)
+
+            env["SECRET_KEY"] = "x" * 40
+            script = """
+from unittest.mock import patch
+from app import app
+client = app.test_client()
+with patch('app.connect', side_effect=AssertionError('unexpected database connection')):
+    assert client.get('/').status_code == 302
+    page = client.get('/login')
+    assert page.status_code == 200 and b'name="csrf"' in page.data
+    assert page.headers['Cache-Control'] == 'no-store'
+    with client.get('/static/login.css') as css:
+        assert css.status_code == 200 and css.cache_control.public
+"""
+            subprocess.run([sys.executable, "-B", "-c", script], env=env, cwd=root, check=True)

@@ -203,7 +203,7 @@ def guard():
         return redirect("/login")
     if PG_URL:
         try:
-            g.db = connect()
+            g.db = Store(PG_URL, dashboard=request.endpoint == "dashboard")
             if request.endpoint == "login" and not one("SELECT to_regclass('saiko_v1.users')")[0] and not initialize_hosted():
                 return "Database setup required. Run python manage.py setup from a trusted computer.", 503
         except psycopg2.Error:
@@ -218,15 +218,22 @@ def guard():
         run("begin immediate")
     if request.endpoint == "login":
         return
-    g.u = one(
-        "select * from users where id=? and active=1 and version=?",
-        (session.get("uid"), session.get("ver")),
+    account = one(
+        """select u.id as uid,u.name as username,u.role,
+                  b.id,b.name,b.state,b.address,b.taxid
+           from users u left join branches b
+           on b.id=case when u.role='owner' then ? else u.b end
+           where u.id=? and u.active=1 and u.version=?""",
+        (session.get("branch"), session.get("uid"), session.get("ver")),
     )
-    if not g.u:
+    if not account:
         return redirect("/login")
-    g.role = g.u["role"]
-    g.b = session.get("branch") if g.role == "owner" else g.u["b"]
-    g.branch = one("select * from branches where id=?", (g.b,)) or abort(403)
+    if account["id"] is None:
+        abort(403)
+    g.role = account["role"]
+    g.u = dict(id=account["uid"], name=account["username"], role=g.role)
+    g.b = account["id"]
+    g.branch = {k: account[k] for k in ("id", "name", "state", "address", "taxid")}
     g.manage = g.role in ("owner", "admin")
     g.sales = g.manage or g.role == "sales"
     g.ops = g.manage or g.role == "operations"
@@ -889,114 +896,110 @@ def dashboard():
     ):
         abort(403)
 
-    def scoped(sql):
-        return rows(sql, (g.b,))
+    today = date.today().isoformat()
+    audit = tab == "inventory" and request.args.get("view") == "history"
+    delivery = tab == "orders" and request.args.get("view") == "deliveries"
+    queries = {}
+    context = dict(tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
 
-    products = scoped("select * from products where b=? order by name")
-    orders = scoped(
-        "select o.*,c.name from orders o join customers c on c.id=o.customer where o.b=? order by o.id desc"
-    )
-    items = scoped(
-        "select l.*,p.name,p.unit from lines l join products p on p.id=l.product where p.b=? order by l.id"
-    )
-    net = {}
-    for line in items:
-        net[line["ord"]] = (
-            net.get(line["ord"], 0) + (line["qty"] * line["price"] + 500) // 1000
-        )
-    bills = (
-        scoped(
-            "select i.*,c.name,c.phone,o.customer from balances i join orders o on i.ord=o.id join customers c on o.customer=c.id where i.b=? order by i.id desc"
-        )
-        if g.sales
-        else []
-    )
-    context = dict(
-        net=net,
-        tab=tab,
-        products=products,
-        orders=orders,
-        items=items,
-        bills=bills,
-        today=date.today().isoformat(),
-        branches=rows("select * from branches") if g.role == "owner" else [],
-    )
+    def read(key, sql, args=None):
+        queries[key] = (sql, (g.b,) if args is None else args)
+
+    if g.role == "owner":
+        read("branches", "select id,name,state from branches order by id", ())
+    if tab in ("overview", "inventory", "roasting", "orders") and not (audit or delivery):
+        read("products", "select * from products where b=? order by name")
+    else:
+        read("low", "select count(*) as n from products where b=? and stock-held<=minimum")
+    if tab in ("overview", "orders", "customers", "roasting", "inventory") and not audit:
+        condition = ""
+        if tab in ("inventory", "roasting"):
+            condition = " and o.stage='waiting'"
+        elif delivery:
+            condition = " and o.stage in ('invoiced','dispatched','delivered','closed')"
+        read("orders", """select o.*,c.name from orders o join customers c
+             on c.id=o.customer where o.b=?""" + condition + " order by o.id desc")
+    if g.sales:
+        if tab in ("overview", "billing", "orders", "customers"):
+            read("bills", """select i.id,i.ord,i.issued,i.due,i.total,i.due_now,c.name,o.customer
+                 from balances i join orders o on i.ord=o.id join customers c on o.customer=c.id
+                 where i.b=? order by i.id desc""")
+        else:
+            read("late", "select count(*) as n from balances where b=? and due<? and due_now>0", (g.b,today))
     if tab == "orders":
-        context.update(
-            issues=scoped("select * from exceptions where b=?"),
-            returns=scoped(
-                "select r.*,l.ord,p.name from returns r join lines l on r.line=l.id join products p on p.id=l.product where r.b=?"
-            ),
-        )
+        read("items", """select l.*,p.name,p.unit from lines l join products p
+             on p.id=l.product where p.b=? order by l.id""")
+        read("issues", "select * from exceptions where b=?")
+        read("returns", """select r.*,l.ord,p.name from returns r join lines l
+             on r.line=l.id join products p on p.id=l.product where r.b=?""")
     if tab == "overview" and g.ops:
-        context.update(
-            reviews=scoped(
-                "select id,operator from batches where b=? and status='review'"
-            )
-        )
+        read("reviews", "select id,operator from batches where b=? and status='review'")
     if tab == "team":
-        context.update(
-            users=scoped("select id,name,role,active from users where b=?"),
-            events=scoped("select * from events where b=? order by id desc limit 100"),
-        )
+        read("users", "select id,name,role,active from users where b=?")
+        read("events", "select * from events where b=? order by id desc limit 100")
     if tab == "inventory":
-        context.update(
-            moves=scoped(
-                "select m.*,p.name from movements m join products p on m.product=p.id where m.b=? order by m.id desc limit 200"
-            ),
-            purchases=scoped(
-                "select po.*,p.name from purchases po join products p on p.id=po.product where po.b=? order by po.id desc"
-            ),
-        )
+        read("moves", """select m.*,p.name from movements m join products p
+             on m.product=p.id where m.b=? order by m.id desc limit 200""")
+        if g.ops and not audit:
+            read("purchases", """select po.*,p.name from purchases po join products p
+                 on po.product=p.id where po.b=? and po.received=0 order by po.id desc""")
     if tab == "roasting":
-        context.update(
-            batches=scoped(
-                "select r.*,p.name,s.name raw,u.name staff from batches r join products p on r.dest=p.id join products s on r.src=s.id join users u on u.id=r.operator where r.b=? order by r.id desc"
-            ),
-            photos=scoped("select id,batch from photos where b=?"),
-        )
-    if tab in ("customers", "orders", "billing") and g.sales:
-        context.update(
-            customers=scoped("select * from customers where b=? order by name"),
-            entries=scoped("select * from entries where b=? order by id desc"),
-        )
-        if tab in ("customers", "billing"):
-            history = []
-            for row in scoped(
-                "select id,source_id,customer,invoice,status,payload from archive where b=? order by source_id desc"
-            ):
+        read("batches", """select r.*,p.name,s.name raw,u.name staff from batches r
+             join products p on r.dest=p.id join products s on r.src=s.id
+             join users u on u.id=r.operator where r.b=? order by r.id desc""")
+        read("photos", "select id,batch from photos where b=?")
+    if tab in ("customers", "orders") and g.sales and not delivery:
+        read("customers", "select id,name,phone,address from customers where b=? order by name")
+    if tab in ("customers", "billing"):
+        read("entries", "select * from entries where b=? order by id desc")
+        if PG_URL:
+            # Never send complete historical invoice payloads on list pages.
+            read("archive", """select id,source_id as source,customer,invoice as number,status,
+                doc->'saiko_customer_id' as customer_id,
+                json_build_object('date',bill->'date','status',bill->'status',
+                    'total',bill->'total','balance',bill->'balance','currency_code',bill->'currency_code',
+                    'line_items',case when ?='billing' then bill->'line_items' end) as bill
+                from (select id,source_id,customer,invoice,status,doc,doc->'external_payload' bill
+                      from (select id,source_id,customer,invoice,status,payload::jsonb doc
+                            from archive where b=? offset 0) docs offset 0) invoices
+                order by source_id desc""", (tab,g.b))
+        else:
+            read("history", "select * from archive where b=? order by source_id desc")
+    if tab == "reports":
+        days = request.args.get("days", 30, type=int)
+        if days not in (7, 30, 90, 182, 365):
+            abort(400)
+        context["days"] = days
+        since = (date.today() - timedelta(days=days - 1)).isoformat()
+        read("report", """select p.name,p.unit,sum(l.qty) sold,sum((l.price*l.qty+500)/1000) gross,p.stock,p.held
+             from lines l join orders o on o.id=l.ord join products p on l.product=p.id
+             where o.b=? and o.stage in ('delivered','closed') and o.delivered>=? group by p.id""",
+             (g.b, since))
+        read("summary", """select b.name,count(i.id) count,coalesce(sum(i.total-i.credited),0) sales,
+             coalesce(sum(i.due_now),0) balance from branches b left join balances i
+             on i.b=b.id and i.issued>=? where b.id=? or ?='owner' group by b.id""",
+             (since, g.b, g.role))
+
+    if PG_URL:
+        context.update(g.db.page(queries))
+    else:
+        for key, (sql, args) in queries.items():
+            context[key] = rows(sql, args)
+        if "history" in context:
+            context["archive"] = []
+            for row in context.pop("history"):
                 record = json.loads(row["payload"])
                 invoice = record.get("external_payload")
-                history.append(dict(
+                context["archive"].append(dict(
                     id=row["id"], source=row["source_id"], customer=row["customer"],
                     number=row["invoice"], status=row["status"],
                     customer_id=record.get("saiko_customer_id"),
                     bill=invoice if isinstance(invoice, dict) else {},
                 ))
-            context["archive"] = history
-    if tab == "reports":
-        days = request.args.get("days", 30, type=int)
-        require_period = days in (7, 30, 90, 182, 365)
-        if not require_period:
-            abort(400)
-        since = (date.today() - timedelta(days=days - 1)).isoformat()
-        report = rows(
-            """select p.name,p.unit,sum(l.qty) sold,sum((l.price*l.qty+500)/1000) gross,p.stock,p.held
-  from lines l join orders o on o.id=l.ord join products p on l.product=p.id
-  where o.b=? and o.stage in ('delivered','closed') and o.delivered>=? group by p.id""",
-            (g.b, since),
-        )
-        summary = rows(
-            """select b.name,count(i.id) count,coalesce(sum(i.total-i.credited),0) sales,coalesce(sum(i.due_now),0) balance
-  from branches b left join balances i on i.b=b.id and i.issued>=? where b.id=? or ?='owner' group by b.id""",
-            (since, g.b, g.role),
-        )
-        context.update(report=report, days=days, summary=summary)
-    context["events"] = (
-        scoped("select * from events where b=? order by id desc limit 100")
-        if tab == "team"
-        else []
-    )
+    net = {}
+    for line in context.get("items", []):
+        net[line["ord"]] = net.get(line["ord"], 0) + (line["qty"] * line["price"] + 500) // 1000
+    context["net"] = net
     return render_template("desk.html", **context)
 
 

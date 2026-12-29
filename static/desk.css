@@ -186,3 +186,9 @@ td form{min-width:0;display:grid;grid-template-columns:minmax(0,1fr);margin-top:
  .row form{width:100%}
  .new-order .line+.line{border-top:1px solid var(--border);padding-top:12px}
 }
+nav a.pending{background:var(--soft);color:var(--accent)}
+nav a.pending::after{content:"";margin-left:auto;width:13px;height:13px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent}
+@media(prefers-reduced-motion:no-preference){
+ nav a.pending::after{animation:rotate-indicator .65s linear infinite}
+ @keyframes rotate-indicator{to{transform:rotate(1turn)}}
+}

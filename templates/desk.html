@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=26"><script defer src="/static/desk.js?v=26"></script><body>
+<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=27"><script defer src="/static/desk.js?v=27"></script><body>
 {% macro form(name,id='',upload=false) %}<form method="post" action="/do/{{name}}" {% if upload %}enctype="multipart/form-data"{% endif %}><input type="hidden" name="csrf" value="{{csrf()}}"><input type="hidden" name="token" value="{{nonce()}}"><input type="hidden" name="tab" value="{{'roasting' if name=='start_roast' else tab}}"><input type="hidden" name="id" value="{{id}}">{{caller()}}</form>{% endmacro %}
 {% macro inp(k,label,t='text',v='',req=true) %}<label>{{label}}<input name="{{k}}" type="{{t}}" value="{{v}}" {% if t=='number' %}min="0" step="{{'0.001' if k in ['qty','minimum'] else '0.01'}}"{% endif %} {% if req %}required{% endif %}></label>{% endmacro %}
 {% macro pick(name='id',kind='',label='Product',req=true) %}<label>{{label}}<select name="{{name}}" {% if req %}required{% endif %}><option value="">Choose item</option>{% for p in products if not kind or p.kind==kind %}<option value="{{p.id}}" data-price="{{p.price/100}}">{{p.name}} · {{p.unit}} · {{(p.stock-p.held)|qty}} free</option>{% endfor %}</select></label>{% endmacro %}
@@ -26,7 +26,7 @@
 {% endmacro %}
 {% set deliveries=tab=='orders' and request.args.view=='deliveries' %}
 {% set audit=tab=='inventory' and request.args.view=='history' %}
-{% set alerts = namespace(low=0,late=0) %}
+{% set alerts = namespace(low=low[0].n if low else 0,late=late[0].n if late else 0) %}
 {% for p in products if p.stock-p.held<=p.minimum %}{% set alerts.low=alerts.low+1 %}{% endfor %}
 {% for i in bills if i.due<today and i.due_now>0 %}{% set alerts.late=alerts.late+1 %}{% endfor %}
 {% set logo %}<a href="/" aria-label="Saiko home"><img alt="Saiko" src="/static/saiko-logo-clean.png"></a>{% endset %}

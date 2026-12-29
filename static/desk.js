@@ -76,3 +76,15 @@ for(const t of all('table')){
 document.querySelector('a[href="#catalogue"]')?.addEventListener('click',()=>{
  document.getElementById('catalogue').open=true;
 });
+
+// Acknowledge navigation without caching private pages or intercepting links.
+document.querySelector('nav').addEventListener('click', event => {
+ const link = event.target.closest('a');
+ if (!link || event.defaultPrevented || event.button || event.metaKey ||
+     event.ctrlKey || event.shiftKey || event.altKey) return;
+ document.querySelector('nav .pending')?.classList.remove('pending');
+ link.classList.add('pending');
+});
+window.addEventListener('pageshow', () => {
+ document.querySelector('nav .pending')?.classList.remove('pending');
+});

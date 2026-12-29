@@ -184,6 +184,16 @@ class Flow(unittest.TestCase):
         self.assertNotIn(b"Alex", self.c.get("/?tab=customers").data)
         self.assertEqual(self.scalar("select stock from products where id=1"), 10000)
 
+    def test_switching_pages_keeps_alerts_scoped(self):
+        self.post("product", name="Low test", kind="green", unit="kg", price=100, minimum=1)
+        for tab in ("overview", "inventory", "roasting", "team", "customers", "reports", "orders", "billing"):
+            page = self.c.get("/?tab=" + tab)
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("Low stock · 1", page.get_data(as_text=True))
+        self.post("switch", id=2)
+        self.assertNotIn("Low stock · 1", self.c.get("/?tab=team").get_data(as_text=True))
+        self.assertNotIn(b"Low test", self.c.get("/?tab=inventory").data)
+
     def test_stock(self):
         self.seed()
         self.post("order", customer=1, product=3, qty=4, price=100)

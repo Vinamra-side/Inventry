@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else 'Orders & Invoices' if tab in ('orders','billing') and g.sales else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=30"><script defer src="/static/desk.js?v=30"></script><body>
+<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else 'Orders & Invoices' if tab in ('orders','billing') and g.sales else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=31"><script defer src="/static/desk.js?v=31"></script><body>
 {% macro form(name,id='',upload=false) %}<form method="post" action="/do/{{name}}" {% if upload %}enctype="multipart/form-data"{% endif %}><input type="hidden" name="csrf" value="{{csrf()}}"><input type="hidden" name="token" value="{{nonce()}}"><input type="hidden" name="tab" value="{{'roasting' if name=='start_roast' else tab}}"><input type="hidden" name="id" value="{{id}}">{{caller()}}</form>{% endmacro %}
 {% macro inp(k,label,t='text',v='',req=true) %}<label>{{label}}<input name="{{k}}" type="{{t}}" value="{{v}}" {% if t=='number' %}min="{{'0.001' if k=='qty' and tab in ['orders','billing'] else '0.01' if k=='price' and tab in ['orders','billing'] else '0'}}" step="{{'0.001' if k in ['qty','minimum'] else '0.01'}}"{% endif %} {% if req %}required{% endif %}></label>{% endmacro %}
 {% macro pick(name='id',kind='',label='Product',req=true) %}<label>{{label}}<select name="{{name}}" {% if req %}required{% endif %}><option value="">Choose item</option>{% for p in products if not kind or p.kind==kind %}<option value="{{p.id}}" data-price="{{p.price/100 if p.price else ''}}" data-free="{{p.stock-p.held}}">{{p.name}} · {{p.unit}} · {{(p.stock-p.held)|qty}} free</option>{% endfor %}</select></label>{% endmacro %}
@@ -9,6 +9,9 @@
 {% macro icon(key) %}
 {% set paths = {
  'overview':'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
+ 'truck':'M2 5h13v12H8m-4 0H2V5m13 4h4l3 4v4h-2m-4 0h-1M8 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0M20 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
+ 'clock':'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M12 7v5l4 2',
+ 'search':'M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6',
  'customers':'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21v-2a8 5 0 0 1 16 0v2',
  'inventory':'M3 7l9-5 9 5v10l-9 5-9-5z M3 7l9 5 9-5 M12 12v10 M7.5 4.5l9 5',
  'orders':'M9 5H5v16h14V5h-4 M9 3h6v4H9z M9 12h6 M9 16h4',
@@ -30,15 +33,25 @@
 {% for p in products if p.stock-p.held<=p.minimum %}{% set alerts.low=alerts.low+1 %}{% endfor %}
 {% for i in bills if i.due<today and i.due_now>0 %}{% set alerts.late=alerts.late+1 %}{% endfor %}
 {% set logo %}<a href="/" aria-label="Saiko home"><img alt="Saiko" src="/static/saiko-logo-clean.png"></a>{% endset %}
+<a class="skip" href="#workspace">Skip to content</a>
 <aside id="sidebar" aria-label="Workspace navigation">
   <div class="brand">{{logo}}<button class="square mobile" id="dismiss" aria-label="Close navigation">{{icon('close')}}</button></div>
   <small>Workspace</small>
-  <nav>
-  {% for key in ['overview','orders','inventory','roasting','reports','team'] if (key not in ('billing','reports') or g.sales) and (key!='roasting' or g.ops) and (key!='team' or g.manage) %}
-    <a {% if (key==tab or (tab=='billing' and key=='orders')) and not (audit or deliveries) %}aria-current="page"{% endif %} href="/?tab={{key}}">{{icon(key)}}{{'Orders & Invoices' if key=='orders' and g.sales else key|title}}</a>
+  <nav aria-label="Main">
+  {% for key,title,glyph,url in [
+    ('overview','Overview','overview','overview'),
+    ('orders','Orders & Invoices' if g.sales else 'Orders','orders','orders'),
+    ('inventory','Inventory','inventory','inventory'),
+    ('roasting','Roasting','roasting','roasting'),
+    ('deliveries','Deliveries','truck','orders&view=deliveries'),
+    ('history','Stock history','clock','inventory&view=history'),
+    ('reports','Reports','reports','reports'),
+    ('team','Team','team','team')
+  ] if (key!='reports' or g.sales) and (key!='roasting' or g.ops) and (key!='team' or g.manage) %}
+    {% if key=='history' %}<small>Records & access</small>{% endif %}
+    {% set current='deliveries' if deliveries else 'history' if audit else 'orders' if tab=='billing' else tab %}
+    <a {% if key==current %}aria-current="page"{% endif %} href="/?tab={{url}}">{{icon(glyph)}}{{title}}</a>
   {% endfor %}
-  <a href="/?tab=orders&view=deliveries" {% if request.args.view=='deliveries' and tab=='orders' %}aria-current="page"{% endif %}>{{icon('activity')}}Deliveries</a>
-  <a href="/?tab=inventory&view=history" {% if request.args.view=='history' and tab=='inventory' %}aria-current="page"{% endif %}>{{icon('orders')}}Stock history</a>
   </nav>
   <div class="branch"><small>Franchise {{g.b}}</small><strong>{{g.branch.name}}</strong>{{g.branch.state}}
   {% if branches|length>1 %}{% call form('switch') %}<select name="id" aria-label="Franchise">{% for b in branches %}<option value="{{b.id}}" {% if g.b==b.id %}selected{% endif %}>{{b.name}} · {{b.state}}</option>{% endfor %}</select><button>Switch</button>{% endcall %}{% endif %}</div>
@@ -50,7 +63,7 @@
   <details class="popover">
     <summary aria-label="Notifications">{{icon('bell')}}{% if alerts.low+alerts.late %}<b>{{alerts.low+alerts.late}}</b>{% endif %}</summary>
     <div><small>Notifications</small>
-    {% if alerts.low %}<a href="/?tab=inventory">Low stock · {{alerts.low}}</a>{% endif %}
+    {% if alerts.low %}<a href="/?tab=inventory&stock=low#catalog">Low stock · {{alerts.low}}</a>{% endif %}
     {% if alerts.late %}<a href="/?tab=orders&view=payments&status=overdue">Overdue invoices · {{alerts.late}}</a>{% endif %}
     {% if not alerts.low+alerts.late %}No stock or payment alerts.{% endif %}
     <a href="/?tab=overview#queue">Work queue →</a></div>
@@ -95,20 +108,21 @@
 <div class="panel-head"><div><small>{{category}}</small><h2>{{title}}</h2></div>{% if key %}<i>{{icon(key)}}</i>{% endif %}</div>
 {% endmacro %}
 {% macro empty(key,title) %}<div class="empty"><i>{{icon(key)}}</i><strong>{{title}}</strong></div>{% endmacro %}
-<main class="{{tab}}">
+<main id="workspace" tabindex="-1" class="{{tab}}">
 {% set intro={'overview':'Manage stock, orders, and deliveries from one place.', 'orders':'Track each order from stock reservation to delivery.', 'inventory':'Review available quantities and stock movements.', 'billing':'Create an invoice or bill an existing packed order.', 'team':'Manage your franchise details and staff access.', 'reports':'Review billed sales and demand by item.', 'roasting':'Track batch times, yields and quality checks.'} %}
 {% set category=dict(overview='Saiko workspace',orders='Sales',inventory='Operations',roasting='Operations',billing='Accounts',reports='Planning',team='Administration') %}
 <section class="page-head"><div><small>{{category[tab]}}</small>
-<h1>{{'Stock history' if audit else 'Deliveries' if deliveries else {'orders':'Orders & Invoices' if g.sales else 'Orders','billing':'Orders & Invoices','reports':'Sales insights','team':'Login accounts'}.get(tab,tab|title)}}</h1><p class="subtitle">{{'Review the most recent 200 stock movements.' if audit else 'Track dispatches and confirm completed deliveries.' if deliveries else 'Track fulfillment, invoices and payments in one place.' if view and g.sales else intro[tab]}}</p></div>
+<h1>{{'Stock history' if audit else 'Deliveries' if deliveries else {'orders':'Orders & Invoices' if g.sales else 'Orders','billing':'Orders & Invoices','reports':'Sales insights','team':'Login accounts'}.get(tab,tab|title)}}</h1><p class="subtitle">{{'Review the most recent 200 stock movements.' if audit else 'Track dispatches and confirm completed deliveries.' if deliveries else g.branch.name if view and g.sales else intro[tab]}}</p></div>
 {% if tab=='overview' %}<a class="button" href="/?tab=inventory">Manage inventory →</a>
 {% elif audit %}<a class="button secondary" href="/?tab=inventory">View inventory →</a>
 {% elif deliveries %}<a class="button secondary" href="/?tab=orders">All orders →</a>
 {% elif tab=='inventory' and g.manage %}<a class="button secondary" href="#catalogue">＋ Add new item</a>
 {% elif tab=='roasting' %}<a class="button secondary" href="/?tab=inventory">View inventory →</a>
-{% elif view=='history' and archive %}<a class="button secondary" href="#archive">Imported orders ↓</a>{% endif %}</section>
-{% if view and not deliveries %}
+{% elif view and g.sales and view!='create' %}<a class="button primary-order" href="/?tab=orders&view=create"><span aria-hidden="true">＋</span> Create order</a>
+{% elif view=='create' %}<a href="/?tab=orders" class="button secondary">← Back to orders</a>{% endif %}</section>
+{% if view and view not in ('create','deliveries') %}
 <div class="sales-tabs" role="navigation" aria-label="Order workspace">
-{% for key,label in [('create','Create order'),('active','Active orders'),('invoices','Invoices'),('payments','Payments'),('history','History')] if g.sales or key in ('active','history') %}
+{% for key,label in [('active','Active orders'),('invoices','Invoices'),('payments','Payments'),('history','History')] if g.sales or key in ('active','history') %}
 <a href="/?tab=orders&view={{key}}" {% if key==view %}aria-current="page"{% endif %}>{{label}}</a>
 {% endfor %}</div>
 {% endif %}
@@ -119,14 +133,14 @@
 {% set pending=orders|rejectattr('stage','in',['closed','cancelled','delivered'])|list|length %}
 <section class="stats">
 {% for key,category,count,label,link in [('inventory','Total stock',(kg|qty) ~ ' kg',(litres|qty) ~ ' L tracked separately' if litres else 'Across all kilogram products','inventory'),('overview','Active products',products|length,'Products in the inventory catalog','inventory'),('orders','Pending orders',pending,'Awaiting fulfillment','orders'),('alert','Needs attention',alerts.low,'At or below stock threshold','inventory')] %}
-<a class="stat {{key}}" href="/?tab={{link}}"><small>{{category}}</small><b>{{count}}</b>{{label}}</a>
+<a class="stat {{key}}" href="/?tab={{link}}{% if key=='alert' %}&stock=low#catalog{% elif link=='inventory' %}#catalog{% endif %}"><span><i>{{icon(key)}}</i><small>{{category}}</small></span><b>{{count}}</b>{{label}}</a>
 {% endfor %}
 </section>
 <section class="panels">
-<article><div class="panel-head"><small>Stock overview</small><a href="/?tab=inventory">View all →</a></div><h2>Bean inventory</h2>
+<article><div class="panel-head"><small>Stock overview</small><a href="/?tab=inventory#catalog">View all →</a></div><h2>Lowest available stock</h2>
 {% if products %}
 <table><thead><tr><th>Product</th><th>Available</th><th>Threshold</th><th>Status</th></tr></thead>
-<tbody>{% for p in products|sort(attribute='stock') %}{% set free=p.stock-p.held %}
+<tbody>{% for p in stock_preview %}{% set free=p.stock-p.held %}
 <tr><td>{{p.name}}</td><td>{{free|qty}} {{p.unit}}</td><td>{{p.minimum|qty}} {{p.unit}}</td><td><mark class="{{'out' if not free else 'low' if free<=p.minimum else 'ok'}}">{{'Out of stock' if not free else 'Low stock' if free<=p.minimum else 'Healthy'}}</mark></td></tr>
 {% endfor %}</tbody></table>
 {% else %}<p>No products yet.</p>{% if g.manage %}<a href="/?tab=inventory">Add a catalogue item →</a>{% endif %}{% endif %}</article>
@@ -138,7 +152,7 @@
 <article id="queue"><h2>Work queue</h2>{% for r in reviews if r.operator!=g.u.id %}<p><a href="/?tab=roasting">Verify batch #{{r.id}}</a></p>{% endfor %}{% for o in orders if (g.ops and o.stage in ('waiting','ready','invoiced','dispatched')) or (g.sales and o.stage in ('packed','delivered')) %}<p><a href="/?tab=orders{% if o.stage in ('delivered','closed','cancelled') %}&view=history{% endif %}#o{{o.id}}">#{{o.id}} · {{o.name}}</a> · {{o.stage|title}}</p>{% else %}No orders need your attention.{% endfor %}</article>
 {% if g.sales %}<article><h2>Overdue</h2>{% for i in bills if i.due<today and i.due_now>0 %}<p>{{pdf(i)}} · {{i.name}} · INR {{i.due_now|money}} · due {{i.due}}</p>{% else %}No overdue invoices.{% endfor %}</article>{% endif %}
 {% elif tab=='orders' %}
-{% if view=='create' %}<article id="compose">{{heading('New order','Create order','orders')}}
+{% if view=='create' %}<article id="compose">{{heading('Sales','Create order','orders')}}
 {% call form('order') %}
 {{buyer()}}
 <div class="invoice-fields">
@@ -148,13 +162,20 @@
 </div>
 <div class="invoice-footer"><div><label><input name="immediate" type="checkbox" value="yes"> Issue invoice now</label>
 <p id="timing">Reserve available items now. Review and issue the invoice after packing.</p></div>
-<output id="total" aria-live="polite">Total INR 0.00</output><button id="submit-order">Place order</button></div>
+<div class="breakdown">
+<div>Subtotal <b id="subtotal"></b></div>
+<div>Discount <b id="discount-amount"></b></div>
+<div>Tax <b id="tax-amount"></b></div>
+<output id="total" aria-live="polite">Total INR 0.00</output>
+<button id="submit-order">Place order</button></div></div>
 {% endcall %}</article>
 {% else %}
+{% if view=='history' and archive %}<a class="archive-jump" href="#archive">Imported orders ({{archive|length}}) ↓</a>{% endif %}
 <article id="history">{{heading('Operations','Order deliveries') if deliveries else heading('Fulfillment','Active orders') if view=='active' else heading('History','Completed & cancelled orders')}}<input aria-label="Search {{tab}}" id="search" placeholder="Search orders and customers" type="search">{% if request.args.stage %}<a href="/?tab=orders&view={{view}}">Clear filter</a>{% endif %}
+{% if deliveries or view=='active' %}<label class="order-filter">Stage<select id="stage-filter"><option value="">All stages</option>{% for stage in orders|map(attribute='stage')|unique|sort %}<option value="{{stage}}">{{stage|title}}</option>{% endfor %}</select></label>{% endif %}
 <table class="history"><thead><tr><th>Customer</th><th>Items</th><th>Status</th><th>Date</th><th>Actions</th></tr></thead><tbody>
 {% set visible=orders|selectattr('stage','in',['invoiced','dispatched','delivered','closed'])|list if deliveries else orders|selectattr('stage','equalto',request.args.stage)|list if request.args.stage else orders %}
-{% for o in visible %}<tr id="o{{o.id}}" data-search><td>{{o.name}}<div class="meta">#{{o.id}} · {{cid(o.customer)}}</div></td><td>
+{% for o in visible %}<tr id="o{{o.id}}" data-stage="{{o.stage}}" data-search><td>{{o.name}}<div class="meta">#{{o.id}} · {{cid(o.customer)}}</div></td><td>
 {% for l in items if l.ord==o.id %}<p>{{l.name}} · {{l.qty|qty}} {{l.unit}} {% if g.sales %} × INR {{l.price|money}}{% endif %}{% if o.stage=='waiting' %} · {{l.reserved|qty}} reserved{% endif %}</p>{% endfor %}
 </td><td><mark class="{{'ok' if o.stage in ['delivered','closed','ready'] else 'low' if o.stage=='waiting' else 'out' if o.stage=='cancelled'}}">{{o.stage}}</mark>
 {% for batch in production if batch.ord==o.id %}<div class="meta">Batch #{{batch.id}} · {{batch.status|title}}</div>{% endfor %}
@@ -169,7 +190,7 @@
 {% if g.sales and o.stage=='packed' %}<details><summary>Review and issue invoice</summary>{% call form('invoice',o.id) %}{{inp('due','Due date','date',o.planned_due if o.planned_due and o.planned_due>=today else today)}}{{inp('discount','Discount INR','number',(o.planned_discount or 0)/100)}}{{inp('rate','Tax %','number',(o.planned_rate or 0)/100)}}<output data-net="{{net[o.id]}}"></output><button>Issue invoice</button>{% endcall %}</details>{% endif %}
 {% for i in bills if i.ord==o.id %}{{pdf(i)}} · <a href="/?tab=orders&view=payments#i{{i.id}}">View balance</a>{% endfor %}
 {% if g.sales and not o.billed and o.stage in ('waiting','ready','packed') %}<details><summary>Cancel order</summary>{% call form('cancel',o.id) %}<button>Confirm cancellation</button>{% endcall %}</details>{% endif %}</td></tr>{% endfor %}</tbody></table>
-{% if not visible %}{{empty('orders','No orders here yet')}}{% endif %}</article>
+{% if not visible %}{{empty('orders','No orders here yet')}}{% if g.sales and view=='active' %}<p class="hint">Create an order to reserve stock and track packing here.</p>{% endif %}{% endif %}</article>
 {% if archive %}
 <article id="archive">{{heading('History','Imported order archive (' ~ archive|length ~ ')')}}
 <p>Historical amounts and statuses are shown as recorded. These invoices are excluded from live balances and dispatch.</p>
@@ -197,10 +218,16 @@
 <details><summary>Purchase order</summary>{% call form('purchase') %}{{inp('supplier','Supplier')}}{{pick()}}{{inp('qty','Quantity','number')}}{{inp('amount','Cost INR','number')}}<button>Order stock</button>{% endcall %}</details>{% endif %}
 {% if g.ops %}<details><summary>Prepare a blend</summary>{% call form('blend') %}{{pick('id','roasted','Blend recipe')}}{{inp('qty','Weight (kg)','number')}}<button>Mix from source stock</button>{% endcall %}</details>
 {% for p in purchases if not p.received %}<article>PO #{{p.id}} · {{p.supplier}} · {{p.name}} × {{p.qty|qty}}{% call form('receive',p.id) %}<button>Confirm received</button>{% endcall %}</article>{% endfor %}{% endif %}
-{% if branches|length>1 %}<details><summary>Transfer inventory</summary>{% call form('transfer') %}{{pick()}}<select name="to">{% for b in branches if b.id!=g.b %}<option value="{{b.id}}">{{b.name}}</option>{% endfor %}</select>{{inp('qty','Quantity','number')}}<button>Transfer</button>{% endcall %}</details>{% endif %}
-<article><div class="panel-head"><div><small>Catalog</small><h2>All item stock</h2></div><span class="count-pill">{{products|length}} items</span></div>
+{% if branches|length>1 %}<details><summary>Transfer inventory</summary>{% call form('transfer') %}{{pick()}}<label>Destination<select name="to">{% for b in branches if b.id!=g.b %}<option value="{{b.id}}">{{b.name}}</option>{% endfor %}</select></label>{{inp('qty','Quantity','number')}}<button>Transfer</button>{% endcall %}</details>{% endif %}
+<article id="catalog"><div class="panel-head"><div><small>Catalog</small><h2>All item stock</h2></div><span class="count-pill" role="status">{{products|length}} items</span></div>
+<div class="filters">
+<label>Find a product<input type="search" id="find-stock" placeholder="Product name"></label>
+<label>Category<select id="stock-kind"><option value="">All categories</option>{% for kind in products|map(attribute='kind')|unique|sort %}<option value="{{kind}}">{{kind|title}}</option>{% endfor %}</select></label>
+<label>Availability<select id="availability"><option value="">All stock</option><option value="low" {% if request.args.stock=='low' %}selected{% endif %}>Needs attention</option><option value="out">Out of stock</option><option value="ok">Healthy</option></select></label>
+<button type="button" id="reset-stock">Reset</button></div>
+<p id="no-stock" class="hint" hidden>No matching items. Reset filters to see all products.</p>
 <div class="stock-cards">{% for p in products %}{% set free=p.stock-p.held %}
-<div class="stock-card {{'is-low' if free<=p.minimum}}">
+<div data-kind="{{p.kind}}" data-level="{{'out' if not free else 'low' if free<=p.minimum else 'ok'}}" class="stock-card {{'is-low' if free<=p.minimum}}">
 <div class="stock-card-top"><i>{{p.name[:1]|upper}}</i><mark class="{{'out' if not free else 'low' if free<=p.minimum else 'ok'}}">{{'Out of stock' if not free else 'Low' if free<=p.minimum else 'Healthy'}}</mark></div>
 <strong>{{p.name}}</strong><div class="stock-number">{{free|qty}} <span>{{p.unit}} free</span></div>
 <div class="meta">Physical {{p.stock|qty}} · Reserved {{p.held|qty}}<br>Warning at {{p.minimum|qty}} {{p.unit}}</div>
@@ -211,43 +238,64 @@
 {% if not moves %}{{empty('inventory','No stock movements yet')}}{% endif %}</article>
 {% elif tab=='roasting' %}
 <section class="split"><article class="stack">{{heading('Roasting','New batch','roasting')}}{{roast_form()}}</article><article class="list">{{heading('Production','Roasting batches')}}
-{% for r in batches %}<section class="batch"><small>Batch {{r.id}} · {{r.staff}} · {{r.status}} · {{'Order #' ~ r.ord if r.ord else 'Stock'}}</small><h2>{{r.raw}} → {{r.name}}</h2><strong data-start="{{r.start}}" data-end="{{r.finish or ''}}"></strong> · Input {{r.input|qty}} {% if r.finish %} · Output {{r.output|qty}} · Yield {{(100*r.output/r.input)|round(1)}}%{% endif %}<p>{{r.reason or ''}}</p>
+{% for r in batches %}<section class="batch"><div class="panel-head"><small>Batch {{r.id}} · {{r.staff}} · {{'Order #' ~ r.ord if r.ord else 'Stock'}}</small><mark class="{{'ok' if r.status=='approved' else 'out' if r.status=='rejected' else 'low'}}">{{r.status}}</mark></div><h2>{{r.raw}} → {{r.name}}</h2><strong class="timer" aria-label="Roasting time" role="timer" data-start="{{r.start}}" data-end="{{r.finish or ''}}"></strong> · Input {{r.input|qty}} {% if r.finish %} · Output {{r.output|qty}} · Yield {{(100*r.output/r.input)|round(1)}}%{% endif %}<p>{{r.reason or ''}}</p>
 {% for p in photos if p.batch==r.id %}<a href="/photo/{{p.id}}" target="_blank"><img width="100" src="/photo/{{p.id}}" alt="Roasted beans"></a>{% endfor %}
 {% if r.status=='roasting' %}{% call form('complete_roast',r.id) %}{{inp('qty','Actual output weight','number')}}<button>Complete roasting</button>{% endcall %}
 {% elif r.status=='review' %}{% call form('photos',r.id,true) %}<label>Bean photos (optional)<input type="file" multiple name="images" accept="image/jpeg,image/webp,image/png" required></label><button>Upload images</button>{% endcall %}
 {% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
-{% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% else %}{{empty('roasting','No batches yet')}}{% endfor %}</article></section>
+{% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% else %}{{empty('roasting','No batches yet')}}<p class="hint">Start a batch to track roasting time and upload bean photos.</p>{% endfor %}</article></section>
 {% elif tab=='billing' %}
-<article class="list">{{heading('Accounts','Payments' if view=='payments' else 'Invoices','billing')}}
+{% set amounts=namespace(open=0,late=0,count=0) %}
+{% for i in bills if i.due_now>0 %}
+{% set amounts.open=amounts.open+i.due_now %}{% set amounts.count=amounts.count+1 %}
+{% if i.due<today %}{% set amounts.late=amounts.late+i.due_now %}{% endif %}
+{% endfor %}
+<section class="ledger-stats" aria-label="All current invoices">
+{% for title,value,key,link in [('Invoices issued',bills|length,'billing','invoices'),('Outstanding','₹' ~ (amounts.open|money),'activity','payments'),('Overdue','₹' ~ (amounts.late|money),'alert','payments&status=overdue')] %}
+<a href="/?tab=orders&view={{link}}"><i>{{icon(key)}}</i><span>{{title}}<strong>{{value}}</strong></span></a>
+{% endfor %}</section>
+<article class="list ledger">
+<div class="ledger-heading"><h2>{{'Payments' if view=='payments' else 'Invoices'}}</h2>
+<label class="find">{{icon('search')}}<input aria-label="Search invoices" id="search" type="search" placeholder="Invoice, customer or order"></label></div>
 {% if view=='payments' %}
 <div class="periods">{% for key,label in [('all','All'),('open','Unpaid'),('partial','Partial'),('paid','Paid'),('overdue','Overdue'),('refund','Refund due')] %}
 <a class="period" href="/?tab=orders&view=payments&status={{key}}" {% if request.args.get('status','all')==key %}aria-current="true"{% endif %}>{{label}}</a>{% endfor %}</div>
 {% endif %}
-<input aria-label="Search invoices" id="search" type="search" placeholder="Invoice, customer or order">
 {% set shown=namespace(count=0) %}
 {% for i in bills %}
 {% set state='refund' if i.due_now<0 else 'paid' if i.due_now==0 else 'partial' if i.due_now<i.total-i.credited else 'open' %}
 {% set overdue=i.due_now>0 and i.due<today %}
 {% if view=='invoices' or request.args.get('status','all') in ('all',state) or (overdue and request.args.status=='overdue') %}
 {% set shown.count=shown.count+1 %}
-<section class="batch" data-search id="i{{i.id}}"><small>Order #{{i.ord}} · {{cid(i.customer)}} · {{i.name}}</small>
-<h2>{{pdf(i)}} <mark class="{{'ok' if state=='paid' else 'low' if overdue}}">{{{'paid':'Settled' if i.credited else 'Paid','partial':'Partial','open':'Unpaid','refund':'Refund due'}[state]}}</mark>{% if overdue %} <mark class="out">Overdue</mark>{% endif %}</h2>
-<p>Total INR {{i.total|money}} · Balance INR {{i.due_now|money}} · Due {{i.due}}</p>
-{% if view=='invoices' %}<button type="button" data-share="{{i.id}}">Share PDF</button> <a href="/?tab=orders&view=payments#i{{i.id}}">View balance</a>{% else %}
+<section class="batch" data-search id="i{{i.id}}">
+<div class="bill-row">
+<div class="bill-client"><i>{{i.name[:1]|upper}}</i><div><strong>{{i.name}}</strong><div class="meta">{{cid(i.customer)}} · Order #{{i.ord}}</div></div></div>
+<div>{{pdf(i)}}<div class="meta">Due {{i.due}}</div></div>
+<div class="bill-state"><mark class="{{'ok' if state=='paid' else 'low' if state=='partial' else ''}}">{{{'paid':'Settled' if i.credited else 'Paid','partial':'Partial','open':'Unpaid','refund':'Refund due'}[state]}}</mark>{% if overdue %} <mark class="out">Overdue</mark>{% endif %}</div>
+<div class="bill-money"><strong>₹{{i.due_now|money}}</strong><div class="meta">Balance of ₹{{i.total|money}}</div></div>
+</div>
+{% if view=='invoices' %}<div class="bill-actions"><button type="button" data-share="{{i.id}}">Share PDF</button><a href="/?tab=orders&view=payments#i{{i.id}}">View balance →</a></div>{% else %}
 {% if i.due_now>0 %}<details><summary>Payment reminder</summary><p>Hello {{i.name}}, the outstanding balance for {{billno(i)}} is INR {{i.due_now|money}}, due {{i.due}}. Please share the payment reference once paid.</p></details>{% endif %}
 {% for e in entries if e.invoice==i.id %}<p><a href="/pdf/{{i.id}}/{{e.id}}" target="_blank">{{e.kind|title}} #{{e.id}} ↗</a> · {{e.amount|money}} · {{e.ref}} · {{e.created}}</p>{% endfor %}
-{% if g.manage or i.due_now>0 %}{% call form('entry',i.id) %}<select name="kind">{% if i.due_now>0 %}<option value="payment">Receive payment</option>{% endif %}{% if g.manage %}{% if i.due_now<0 %}<option value="refund">Record refund</option>{% endif %}<option value="credit">Credit note</option>{% endif %}</select>{{inp('amount','Amount INR','number')}}{{inp('ref','Unique reference or reason')}}<button>Post entry</button>{% endcall %}{% endif %}{% endif %}</section>
+{% if g.manage or i.due_now>0 %}{% call form('entry',i.id) %}<label>Entry type<select name="kind">{% if i.due_now>0 %}<option value="payment">Receive payment</option>{% endif %}{% if g.manage %}{% if i.due_now<0 %}<option value="refund">Record refund</option>{% endif %}<option value="credit">Credit note</option>{% endif %}</select></label>{{inp('amount','Amount INR','number')}}{{inp('ref','Unique reference or reason')}}<button>Post entry</button>{% endcall %}{% endif %}{% endif %}</section>
 {% endif %}{% endfor %}
-{% if not shown.count %}{{empty('billing','No matching invoices' if bills else 'No invoices yet')}}{% endif %}</article>
+{% if not shown.count %}
+<div class="ledger-empty"><i>{{icon('billing')}}</i>
+<h3>{{'No matching invoices' if bills else 'No invoices yet'}}</h3>
+{% if bills %}<a href="/?tab=orders&view=payments">Show all payments</a>
+{% else %}<p>Issue invoices from packed orders or select “Issue invoice now” when creating an order.</p>
+<a href="/?tab=orders">View active orders →</a>{% endif %}
+{% if g.sales %}<a href="/?tab=orders&view=history#archive">View imported orders →</a>{% endif %}</div>
+{% endif %}</article>
 {% elif tab=='reports' %}
 <div class="periods">{% for n in [7,30,90,182,365] %}<a class="period" {% if n==days %}aria-current="true"{% endif %} href="/?tab=reports&days={{n}}">{{n}} days</a>{% endfor %}</div>
 <section class="stats">{% for k,v in [('Invoices',summary|sum(attribute='count')),('Sales after credits','₹' ~ (summary|sum(attribute='sales')|money)),('Balance','₹' ~ (summary|sum(attribute='balance')|money))] %}<div class="stat"><small>{{k}}</small><b>{{v}}</b>Last {{days}} days</div>{% endfor %}</section>
 <article><small>Franchise performance</small><h2>Invoices issued · last {{days}} days</h2><table><tr><th>Franchise</th><th>Count</th><th>Total after credits</th><th>Balance</th></tr>{% for r in summary %}<tr><td>{{r.name}}</td><td>{{r['count']}}</td><td>{{r.sales|money}}</td><td>{{r.balance|money}}</td></tr>{% endfor %}</table></article>
-<article>{{heading('30-day forecast · ' ~ g.branch.name,'Bean demand','reports')}}<p>Next 30 days uses average daily demand over the selected period. Gross excludes tax and discounts.</p><table><tr><th>Product</th><th>Sold</th><th>Gross INR</th><th>Next 30 days</th><th>Days of free stock</th></tr>{% for r in report %}<tr><td>{{r.name}} · {{r.unit}}</td><td>{{r.sold|qty}}</td><td>{{r.gross|money}}</td><td>{{(r.sold*30/days)|qty}}</td><td>{{((r.stock-r.held)*days/r.sold)|round(1)}}</td></tr>{% endfor %}</table>{% if not report %}{{empty('reports','No deliveries in this period')}}{% endif %}</article>
+<article>{{heading('30-day forecast · ' ~ g.branch.name,'Bean demand','reports')}}<p class="meta">Forecasts use average daily sales. Bars show available stock against 30 days of demand.</p><table><tr><th>Product</th><th>Sold</th><th>Gross INR</th><th>Next 30 days</th><th>Days of free stock</th></tr>{% for r in report %}<tr><td>{{r.name}} · {{r.unit}}</td><td>{{r.sold|qty}}</td><td>{{r.gross|money}}</td><td>{{(r.sold*30/days)|qty}}</td>{% set cover=(r.stock-r.held)*days/r.sold %}<td><span class="coverage">{{cover|round(1)}} days<progress aria-label="Stock coverage out of 30 days" max="30" value="{{[cover,30]|min}}"></progress></span></td></tr>{% endfor %}</table>{% if not report %}{{empty('reports','No deliveries in this period')}}{% endif %}</article>
 {% elif tab=='team' %}
 <details><summary>Business details for invoices</summary>{% call form('profile') %}{{address(g.branch)}}<button>Update</button>{% endcall %}</details>
 {% if branches %}<details><summary>＋ Franchise</summary>{% call form('branch') %}{{address()}}<button>Create franchise</button>{% endcall %}</details>{% endif %}
-<section class="split"><article class="stack">{{heading('New account','Create login','team')}}{% call form('account') %}{{inp('name','Username')}}{{inp('password','Password · 12+ characters','password')}}<label>Role<select name="role">{% if branches %}<option value="admin">Franchise admin</option><option value="owner">Owner · all franchises</option>{% endif %}<option value="sales">Sales &amp; accounts</option><option value="operations">Operations</option></select></label><button>Add account</button>{% endcall %}</article><article class="list">{{heading('Access','Current accounts')}}
-{% for u in users %}<div class="row"><i>{{u.name[:1]|upper}}</i><div><strong>{{u.name}}</strong><div class="meta">{{u.role|title}} · {{'Active' if u.active else 'Disabled'}}</div></div>{% if u.role!='owner' and (branches or u.role!='admin') %}{% call form('toggle',u.id) %}<button>{{'Disable' if u.active else 'Enable'}}</button>{% endcall %}{% endif %}</div>{% endfor %}</article></section>
+<section class="split"><article class="stack">{{heading('New account','Create login','team')}}{% call form('account') %}{{inp('name','Username')}}{{inp('password','Password · 12+ characters','password')}}<label>Role<select name="role">{% if branches %}<option value="admin">Franchise admin</option><option value="owner">Owner · all franchises</option>{% endif %}<option value="sales">Sales &amp; accounts</option><option value="operations">Operations</option></select></label><button>Add account</button>{% endcall %}</article><article class="list">{{heading('Access','Current accounts')}}<input id="search" type="search" placeholder="Find a team member" aria-label="Search team">
+{% for u in users %}<div class="row" data-search><i>{{u.name[:1]|upper}}</i><div><strong>{{u.name}}</strong><div class="meta">{{u.role|title}} <mark class="{{'ok' if u.active else 'out'}}">{{'Active' if u.active else 'Disabled'}}</mark></div></div>{% if u.role!='owner' and (branches or u.role!='admin') %}{% call form('toggle',u.id) %}<button aria-label="{{'Disable' if u.active else 'Enable'}} {{u.name}}">{{'Disable' if u.active else 'Enable'}}</button>{% endcall %}{% endif %}</div>{% endfor %}</article></section>
 <details><summary>Recent activity</summary>{% for e in events %}<p>{{e.created}} · {{e.actor}} · {{e.action}}</p>{% endfor %}</details>
 {% endif %}</main></body></html>

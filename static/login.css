@@ -26,3 +26,6 @@ button:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 [type=submit]:hover{background:#b9357f}
 [type=submit]:disabled{cursor:wait}
 span{font-size:20px;vertical-align:middle;margin-left:6px}
+#caps{margin-top:8px;font-size:13px;color:var(--accent)}
+[type=submit]{background:#bb347f}
+input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}

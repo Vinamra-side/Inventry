@@ -1089,6 +1089,10 @@ def dashboard():
     net = {}
     for line in context.get("items", []):
         net[line["ord"]] = net.get(line["ord"], 0) + (line["qty"] * line["price"] + 500) // 1000
+    if tab == "overview":
+        context["stock_preview"] = sorted(
+            context["products"], key=lambda p: (p["stock"]-p["held"] > p["minimum"], p["stock"]-p["held"])
+        )[:6]
     context["net"] = net
     return render_template("desk.html", **context)
 

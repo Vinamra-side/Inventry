@@ -74,9 +74,10 @@ with sync_playwright() as w:
             assert p.locator("form[action='/do/profile']").count() == 1
         if t == "Orders & Invoices":
             assert not p.locator("nav").get_by_text("Billing",exact=True).count()
-            p.click(".sales-tabs a:text('Create order')")
+            p.click(".primary-order")
             assert not p.locator("form[action='/do/profile']").count()
             assert p.locator("#compose button[type=submit], #compose button:not([type])").last.is_enabled()
+            p.click("a:text('Back to orders')")
             p.click(".sales-tabs a:text('History')")
             p.get_by_text("Invoice items (1)").click()
             assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
@@ -98,7 +99,7 @@ with sync_playwright() as w:
     assert p.eval_on_selector("main img", "img=>img.naturalWidth") > 0
     p.click("#menu")
     p.locator("nav").get_by_text("Orders").click()
-    p.click(".sales-tabs a:text('Create order')")
+    p.click(".primary-order")
     p.fill("[name=customer_name]", "alex")
     assert p.input_value("[name=customer]") == "1"
     p.select_option("[name=product]", "2")
@@ -108,6 +109,8 @@ with sync_playwright() as w:
     p.locator("[name=qty]").nth(1).fill("2")
     p.fill("[name=discount]", "25")
     p.fill("[name=rate]", "5")
+    assert "375.00" in p.inner_text("#subtotal")
+    assert "17.50" in p.inner_text("#tax-amount")
     p.click('button:text("Place order")')
     p.click('button:text("Confirm packed quantities")')
     p.click('summary:text("Review and issue")')
@@ -122,7 +125,7 @@ with sync_playwright() as w:
     p.click("button:text('Post entry')")
     p.click("a.period:text('Partial')")
     assert "317.50" in p.inner_text("#i1")
-    p.click(".sales-tabs a:text('Create order')")
+    p.click(".primary-order")
     p.fill("[name=customer_name]", "Market Cafe")
     assert "New customer" in p.inner_text("#match")
     p.locator("#companies [role=option]").last.click()
@@ -134,8 +137,12 @@ with sync_playwright() as w:
     p.check("[name=immediate]")
     p.click("#compose button:text('Create invoice')")
     p.wait_for_selector("#i2")
+    p.fill("#search", "nonexistent")
+    assert p.is_hidden("#i2") and "No matches" in p.inner_text(".search-status")
+    p.fill("#search", "market")
+    assert p.is_visible("#i2") and p.is_hidden("#i1")
     assert "Market Cafe" in p.text_content("#i2")
-    p.click(".sales-tabs a:text('Create order')")
+    p.click(".primary-order")
     p.fill("[name=customer_name]", "MARKET  cafe")
     assert "8888888888" in p.inner_text("#match")
     assert p.input_value("[name=customer]") == "2"

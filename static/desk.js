@@ -6,9 +6,29 @@ function tick(){
  }
 }
 tick();if(document.querySelector('[data-start]'))setInterval(tick,1000);
-document.querySelector('#search')?.addEventListener('input',e=>{
- for(const el of all('[data-search]'))el.hidden=!el.textContent.toLowerCase().includes(e.target.value.trim().toLowerCase());
-});
+const search = document.querySelector('#search');
+if (search) {
+ const records = [...all('[data-search]')];
+ const feedback = document.createElement('div');
+ feedback.className = 'search-status';
+ feedback.setAttribute('role','status');
+ feedback.hidden = true;
+ (search.closest('.ledger-heading') || search).after(feedback);
+ const stage = document.getElementById('stage-filter');
+ function filterRows() {
+   const query = search.value.trim().toLowerCase();
+   let count = 0;
+   for(const el of records) {
+     el.hidden = (stage?.value && stage.value !== el.dataset.stage) || !el.textContent.toLowerCase().includes(query);
+     if(!el.hidden) count++;
+   }
+   feedback.hidden = !query && !stage?.value;
+   feedback.textContent = count ? count + (count===1?' match':' matches') :
+     'No matches. Try another name or number.';
+ }
+ search.addEventListener('input',filterRows);
+ stage?.addEventListener('change',filterRows);
+}
 const lines=document.querySelector('#lines');
 if(lines){
  for(const btn of all('[data-product]'))btn.parentNode.querySelector('select').value=btn.dataset.product;
@@ -16,6 +36,7 @@ if(lines){
   const line=lines.firstElementChild.cloneNode(true);
   for(const el of line.querySelectorAll('select,input'))el.value='';
   lines.append(line);
+  line.querySelector("select").focus();
  };
  lines.onclick=e=>{if(e.target.hasAttribute('data-remove')&&lines.children.length>1)e.target.parentNode.remove()};
  lines.onchange=e=>{if(e.target.name==='product')e.target.parentNode.parentNode.querySelector('[name=price]').value=e.target.selectedOptions[0].dataset.price||''};
@@ -46,6 +67,7 @@ function setDrawer(open) {
  menu.setAttribute('aria-expanded', String(open));
  scrim.hidden=!open;
  for(const part of all('header,main'))part.inert=open;
+ document.querySelector('.skip').inert=open;
  if(open) document.getElementById('dismiss').focus();
  else if(small.matches)menu.focus();
 }
@@ -253,8 +275,12 @@ if (buyer) {
        'Requires available stock. Packing is still required before dispatch.' :
        'Reserve available items now. Review and issue the invoice after packing.';
      let net = 0;
+     const format = paise => '₹'+(paise/100).toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2});
      const used = new Set();
      for (const line of lines.children) {
+       const remove = line.querySelector('[data-remove]');
+       remove.hidden = lines.children.length===1;
+       remove.setAttribute('aria-label','Remove item '+(Array.from(lines.children).indexOf(line)+1));
        const product = line.querySelector('[name=product]');
        const option = product.selectedOptions[0];
        product.setCustomValidity(product.value && used.has(product.value) ?
@@ -269,10 +295,41 @@ if (buyer) {
      }
      const base = net - Math.round(form.elements.discount.value*100);
      const rate = Math.round(form.elements.rate.value*100);
+     document.getElementById('subtotal').textContent=format(net);
+     document.getElementById('discount-amount').textContent=format(net-base);
+     document.getElementById('tax-amount').textContent=base<0 || rate>10000 ? '—' : format(Math.round(base*rate/10000));
      total.value = base < 0 || rate > 10000 ? 'Check discount or tax' :
        'Total INR '+((base + Math.round(base*rate/10000))/100).toFixed(2);
    }
    for (const type of ['input','change','click']) form.addEventListener(type,refresh);
    refresh();
  }
+}
+
+const catalog = document.getElementById('catalog');
+if (catalog) {
+ const name = catalog.querySelector('#find-stock');
+ const category = catalog.querySelector('#stock-kind');
+ const stock = catalog.querySelector('#availability');
+ const items = Array.from(catalog.querySelectorAll('.stock-card'));
+ function filterStock() {
+   let count = 0;
+   const term = name.value.toLowerCase().trim();
+   for (const item of items) {
+     const level = item.dataset.level;
+     const available = !stock.value || stock.value === level || (stock.value==='low' && level==='out');
+     item.hidden = !available || (category.value && category.value!==item.dataset.kind) ||
+       !item.querySelector('strong').textContent.toLowerCase().includes(term);
+     if (!item.hidden) count++;
+   }
+   catalog.querySelector('.count-pill').textContent = count + ' of ' + items.length;
+   catalog.querySelector('#no-stock').hidden = !!count || !items.length;
+ }
+ catalog.addEventListener('input',filterStock);
+ catalog.querySelector('#reset-stock').onclick=()=>{
+   name.value=category.value=stock.value='';
+   filterStock();
+   name.focus();
+ };
+ filterStock();
 }

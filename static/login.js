@@ -16,3 +16,6 @@ window.addEventListener('pageshow', () => {
   submit.disabled = false;
   submit.innerHTML = label;
 });
+const caps = document.getElementById('caps');
+password.addEventListener('keyup', e => {caps.hidden = !e.getModifierState('CapsLock')});
+password.addEventListener('blur', () => {caps.hidden = true});

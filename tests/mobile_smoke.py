@@ -114,6 +114,8 @@ with sync_playwright() as w:
     assert not p.locator("nav").get_by_text("Customers", exact=True).count()
     p.fill("[name=customer_name]", "Market Cafe")
     assert "New customer" in p.inner_text("#match")
+    p.locator("#companies [role=option]").last.click()
+    assert p.is_hidden("#companies")
     p.fill("#contact [name=phone]", "8888888888")
     p.select_option("#compose [name=product]", "3")
     p.fill("#compose [name=qty]", "2")
@@ -124,6 +126,23 @@ with sync_playwright() as w:
     p.fill("[name=customer_name]", "MARKET  cafe")
     assert "8888888888" in p.inner_text("#match")
     assert p.input_value("[name=customer]") == "2"
+    p.fill("#company", "")
+    p.press("#company","Escape")
+    p.click("#browse")
+    assert p.locator("#companies [role=option]").count() == 2
+    p.fill("#company","mraket caf")
+    assert p.locator("#companies strong").first.inner_text() == "Market Cafe"
+    p.press("#company","ArrowDown")
+    p.press("#company","Enter")
+    assert p.input_value("#company") == "Market Cafe"
+    assert p.input_value("[name=customer]") == "2"
+    p.fill("#company","999999")
+    p.locator("#companies [role=option]").first.click()
+    assert p.input_value("#company") == "Alex"
+    p.fill("#company","F1-C00002")
+    assert p.locator("#companies strong").first.inner_text() == "Market Cafe"
+    p.press("#company","Escape")
+    assert p.is_hidden("#companies")
     assert p.evaluate("document.documentElement.scrollWidth<=innerWidth")
     assert not errors, errors
     print("BROWSER OK")

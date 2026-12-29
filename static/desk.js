@@ -111,13 +111,137 @@ if (buyer) {
    contact.hidden = !creating;
    for (const field of contact.querySelectorAll('input')) field.disabled = !creating;
    form.elements.phone.required = choice.value === 'new';
-   message.textContent = !name ? 'Saved customers are matched by name.' :
+   message.textContent = !name ? 'Search by company, customer ID or phone.' :
      creating ? (matches.length ? 'Enter a different phone number to create a separate ID.' :
        'New customer · A customer ID will be created when you save. Contact details are optional.') :
      current?.code ? [current.code,current.phone,current.address,current.tax].filter(Boolean).join(' · ') :
        'Multiple customers share this name. Select the correct ID.';
  }
- input.addEventListener('input',()=>matchCustomer(true));
+ const menu = document.getElementById('companies');
+ const browse = document.getElementById('browse');
+ const picker = document.querySelector('.company-picker');
+ const fold = text => normalize(text.normalize('NFKD').replace(/\p{M}/gu,''))
+   .replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+ const index = records.map(option => {
+   const {name,code,phone} = option.dataset;
+   const key = fold(name);
+   return {option,key,words:key.split(' '),code:fold(code).replaceAll(' ',''),phone};
+ });
+
+ // One insertion, deletion, substitution or adjacent transposition in a word.
+ function near(a,b) {
+   if (a.length < 4 || Math.abs(a.length-b.length)>1) return false;
+   if (a.length>b.length) [a,b]=[b,a];
+   let i=0;
+   while(i<a.length && a[i]===b[i]) i++;
+   if(a.length!==b.length) return a.slice(i)===b.slice(i+1);
+   return a.slice(i+1)===b.slice(i+1) ||
+     (a[i]===b[i+1] && a[i+1]===b[i] && a.slice(i+2)===b.slice(i+2));
+ }
+ function rank(row,query,terms) {
+   if (!query || row.key===query) return 0;
+   if (row.key.startsWith(query)) return 1;
+   const compact=query.replaceAll(' ','');
+   if (row.code.includes(compact) || row.phone.includes(compact)) return 2;
+   if (terms.every(term=>row.words.some(word=>word.startsWith(term)))) return 3;
+   if (terms.every(term=>row.key.includes(term))) return 4;
+   return terms.every(term=>row.key.includes(term) || row.words.some(word=>near(term,word))) ? 5 : Infinity;
+ }
+ let active=-1, results=[];
+ function expanded(open) {
+   menu.hidden=!open;
+   input.setAttribute('aria-expanded',String(open));
+   browse.setAttribute('aria-expanded',String(open));
+   input.removeAttribute('aria-activedescendant');
+   active=-1;
+ }
+ function showCompanies(showAll=false) {
+   const query=showAll ? '' : fold(input.value);
+   const terms=query.split(' ');
+   results=index.map(row=>({row,score:rank(row,query,terms)}))
+     .filter(item=>Number.isFinite(item.score)).sort((a,b)=>a.score-b.score)
+     .map(item=>item.row.option);
+   menu.replaceChildren();
+   if (!results.length) {
+     const hint=document.createElement('div');
+     hint.className='meta';
+     hint.textContent=index.length ? 'No matching companies' : 'No saved companies yet';
+     menu.append(hint);
+   }
+   if (input.value.trim() && !showAll && !records.some(o=>normalize(o.dataset.name)===normalize(input.value))) results.push(null);
+   results.forEach((option,i)=>{
+     const el=document.createElement('div');
+     el.id='company-option-'+i;
+     el.setAttribute('role','option');
+     el.setAttribute('aria-selected',String(!!option && option.value===choice.value));
+     const title=document.createElement('strong');
+     title.textContent=option ? option.dataset.name : '＋ Add “'+input.value.trim()+'”';
+     el.append(title);
+     if (option) {
+       const {code,phone,address}=option.dataset;
+       const desc=document.createElement('span');
+       desc.textContent=[code,phone||address].filter(Boolean).join(' · ');
+       el.append(desc);
+     }
+     el.addEventListener('click',()=>selectCompany(i));
+     menu.append(el);
+   });
+   expanded(true);
+   menu.dataset.all=String(!query);
+   menu.scrollTop=0;
+ }
+ function selectCompany(i) {
+   const option=results[i];
+   if (option) {
+     for (const field of contact.querySelectorAll('input')) {
+       if (field.type==='checkbox') field.checked=false;
+       else field.value='';
+     }
+     input.value=option.dataset.name;
+     choice.value=option.value;
+     matchCustomer(false);
+   } else {
+     matchCustomer(true);
+   }
+   input.focus({preventScroll:true});
+   expanded(false);
+ }
+ function highlight(i) {
+   if (!results.length) return;
+   menu.querySelector('.highlight')?.classList.remove('highlight');
+   active=(i+results.length)%results.length;
+   const el=document.getElementById('company-option-'+active);
+   el.classList.add('highlight');
+   input.setAttribute('aria-activedescendant',el.id);
+   el.scrollIntoView({block:'nearest'});
+ }
+ input.addEventListener('input',()=>{matchCustomer(true);showCompanies()});
+ input.addEventListener('focus',()=>showCompanies());
+ input.addEventListener('click',()=>showCompanies());
+ browse.addEventListener('mousedown',e=>e.preventDefault());
+ browse.addEventListener('click',()=>{
+   if (!menu.hidden && menu.dataset.all==='true') { expanded(false);return; }
+   input.focus();
+   showCompanies(true);
+ });
+ menu.addEventListener('mousedown',e=>e.preventDefault());
+ document.addEventListener('pointerdown',e=>{if (!picker.contains(e.target)) expanded(false)});
+ picker.addEventListener('focusout',e=>{if (!picker.contains(e.relatedTarget)) expanded(false)});
+ input.addEventListener('keydown',e=>{
+   if (e.isComposing) return;
+   if (e.key==='ArrowDown' || e.key==='ArrowUp') {
+     e.preventDefault();
+     if (menu.hidden) showCompanies();
+     highlight(active<0 ? (e.key==='ArrowDown'?0:results.length-1) : active+(e.key==='ArrowDown'?1:-1));
+   } else if (e.key==='Escape' && !menu.hidden) {
+     e.preventDefault();expanded(false);
+   } else if (e.key==='Enter' && !menu.hidden) {
+     e.preventDefault();
+     if (active>=0) selectCompany(active);
+     else if (results.length) highlight(0);
+   }
+ });
+
  choice.addEventListener('change',()=>matchCustomer(false));
  matchCustomer(false);
  const total = document.getElementById('total');

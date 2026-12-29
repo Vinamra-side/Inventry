@@ -208,3 +208,15 @@ nav a.pending::after{content:"";margin-left:auto;width:13px;height:13px;border-r
 button:disabled{opacity:.55;cursor:not-allowed}
 @media(max-width:1200px){#compose form{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:760px){#compose .line{flex-wrap:wrap}#compose .line label:first-child{flex-basis:100%}}
+#compose,.new-order{overflow:visible}
+.company-picker{position:relative}
+#company{padding-right:45px}
+#browse{position:absolute;inset:0 0 0 auto;width:44px;min-height:0;padding:0;display:grid;place-items:center;background:transparent;color:var(--muted)}
+#browse:hover,#browse[aria-expanded=true]{color:var(--accent)}
+#browse[aria-expanded=true] svg{transform:rotate(180deg)}
+#companies{position:absolute;z-index:4;top:calc(100% + 6px);left:0;width:100%;max-height:min(290px,36dvh);overflow:auto;overscroll-behavior:contain;border-radius:13px;border:1px solid var(--border);box-shadow:0 12px 30px #17061226;background:var(--card);padding:5px}
+#companies>div{padding:10px 12px;border-radius:9px}
+#companies [role=option]{cursor:pointer;min-height:44px;display:grid;gap:2px}
+#companies span{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#companies [aria-selected=true] strong{color:var(--accent)}
+#companies .highlight,#companies [role=option]:hover{background:var(--soft)}

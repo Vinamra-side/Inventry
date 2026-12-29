@@ -55,8 +55,7 @@ with sync_playwright() as w:
     for t in [
         "Overview",
         "Inventory",
-        "Orders",
-        "Billing",
+        "Orders & Invoices",
         "Reports",
         "Team",
         "Deliveries",
@@ -73,9 +72,12 @@ with sync_playwright() as w:
             assert p.is_visible("form[action='/do/product']")
         if t == "Team":
             assert p.locator("form[action='/do/profile']").count() == 1
-        if t == "Billing":
+        if t == "Orders & Invoices":
+            assert not p.locator("nav").get_by_text("Billing",exact=True).count()
+            p.click(".sales-tabs a:text('Create order')")
             assert not p.locator("form[action='/do/profile']").count()
             assert p.locator("#compose button[type=submit], #compose button:not([type])").last.is_enabled()
+            p.click(".sales-tabs a:text('History')")
             p.get_by_text("Invoice items (1)").click()
             assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t
@@ -96,6 +98,7 @@ with sync_playwright() as w:
     assert p.eval_on_selector("main img", "img=>img.naturalWidth") > 0
     p.click("#menu")
     p.locator("nav").get_by_text("Orders").click()
+    p.click(".sales-tabs a:text('Create order')")
     p.fill("[name=customer_name]", "alex")
     assert p.input_value("[name=customer]") == "1"
     p.select_option("[name=product]", "2")
@@ -103,15 +106,23 @@ with sync_playwright() as w:
     p.click("#add")
     p.locator("[name=product]").nth(1).select_option("3")
     p.locator("[name=qty]").nth(1).fill("2")
+    p.fill("[name=discount]", "25")
+    p.fill("[name=rate]", "5")
     p.click('button:text("Place order")')
     p.click('button:text("Confirm packed quantities")')
     p.click('summary:text("Review and issue")')
-    assert "375.00" in p.inner_text("output"), p.inner_text("output")
+    assert "367.50" in p.inner_text("output"), p.inner_text("output")
     p.click('button:text("Issue invoice")')
     p.click('a:text("View balance")')
-    assert "375.00" in p.inner_text("main")
+    assert "367.50" in p.inner_text("main")
 
     assert not p.locator("nav").get_by_text("Customers", exact=True).count()
+    p.fill("[name=amount]", "50")
+    p.fill("[name=ref]", "part-1")
+    p.click("button:text('Post entry')")
+    p.click("a.period:text('Partial')")
+    assert "317.50" in p.inner_text("#i1")
+    p.click(".sales-tabs a:text('Create order')")
     p.fill("[name=customer_name]", "Market Cafe")
     assert "New customer" in p.inner_text("#match")
     p.locator("#companies [role=option]").last.click()
@@ -120,9 +131,11 @@ with sync_playwright() as w:
     p.select_option("#compose [name=product]", "3")
     p.fill("#compose [name=qty]", "2")
     assert "250.00" in p.inner_text("#total")
+    p.check("[name=immediate]")
     p.click("#compose button:text('Create invoice')")
     p.wait_for_selector("#i2")
     assert "Market Cafe" in p.text_content("#i2")
+    p.click(".sales-tabs a:text('Create order')")
     p.fill("[name=customer_name]", "MARKET  cafe")
     assert "8888888888" in p.inner_text("#match")
     assert p.input_value("[name=customer]") == "2"

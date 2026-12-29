@@ -220,3 +220,8 @@ button:disabled{opacity:.55;cursor:not-allowed}
 #companies span{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #companies [aria-selected=true] strong{color:var(--accent)}
 #companies .highlight,#companies [role=option]:hover{background:var(--soft)}
+.sales-tabs{display:flex;flex-wrap:wrap;gap:6px;padding:5px;background:var(--card);border:1px solid var(--border);border-radius:16px;margin-bottom:20px}
+.sales-tabs a{flex:1 0 auto;text-align:center;color:var(--muted);padding:12px 14px;border-radius:11px}
+.sales-tabs a[aria-current],.sales-tabs a:hover{background:var(--soft);color:var(--accent);text-decoration:none}
+.invoice-footer>div{margin-right:auto}
+@media(max-width:660px){.sales-tabs a{padding:12px 8px;font-size:13px}}

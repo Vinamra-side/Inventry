@@ -247,6 +247,11 @@ if (buyer) {
  const total = document.getElementById('total');
  if (total) {
    function refresh() {
+     const instant = form.elements.immediate.checked;
+     document.getElementById('submit-order').textContent = instant ? 'Create invoice' : 'Place order';
+     document.getElementById('timing').textContent = instant ?
+       'Requires available stock. Packing is still required before dispatch.' :
+       'Reserve available items now. Review and issue the invoice after packing.';
      let net = 0;
      const used = new Set();
      for (const line of lines.children) {
@@ -258,8 +263,8 @@ if (buyer) {
        const qty = Math.round(Number(line.querySelector('[name=qty]').value)*1000);
        const price = Math.round(Number(line.querySelector('[name=price]').value)*100);
        line.querySelector('[name=qty]').setCustomValidity(
-         option?.value && qty > Number(option.dataset.free) ?
-           'Not enough free stock. Use Orders to queue production.' : '');
+         instant && option?.value && qty > Number(option.dataset.free) ?
+           'Not enough free stock. Uncheck Issue invoice now to queue production.' : '');
        net += Math.round(qty*price/1000);
      }
      const base = net - Math.round(form.elements.discount.value*100);

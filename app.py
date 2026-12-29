@@ -307,10 +307,12 @@ def action(name, roles):
                 result = fn()
                 event(name + " " + str(result or ""))
                 g.db.commit()
-                if name == "direct_invoice":
+                if name == "direct_invoice" or (name == "order" and request.form.get("immediate") == "yes"):
                     flash(f"Invoice F{g.b}-INV-{result:06d} saved")
-                    return redirect(f"/?tab=billing#i{result}")
+                    return redirect(f"/?tab=orders&view=invoices#i{result}")
                 flash(name.replace("_", " ").capitalize() + " saved")
+                if name == "order":
+                    return redirect(f"/?tab=orders&view=active#o{result}")
             except (ValueError, *DB_ERRORS) as exc:
                 g.db.rollback()
                 flash(
@@ -318,6 +320,11 @@ def action(name, roles):
                     if isinstance(exc, ValueError)
                     else "Duplicate submission or conflicting record. Check existing records."
                 )
+            if name == "entry":
+                invoice_id = request.form.get("id", 0, type=int)
+                return redirect(f"/?tab=orders&view=payments#i{invoice_id}")
+            if name in ("order", "direct_invoice") and request.form.get("tab") == "orders":
+                return redirect("/?tab=orders&view=create")
             return redirect("/?tab=" + TABS.get(request.form.get("tab"), "overview"))
 
         return fn
@@ -560,7 +567,17 @@ def resolve_customer():
 
 @action("order", SALES)
 def order():
-    return create_order(resolve_customer())
+    if request.form.get("immediate") == "yes":
+        return direct_invoice()
+    oid = create_order(resolve_customer())
+    if "due" in request.form:
+        due = date.fromisoformat(field("due"))
+        require(due >= date.today(), "Due date is in the past")
+        discount, rate = amount("discount", True), amount("rate", True)
+        totals(lines(oid), discount, rate)
+        run("insert into order_terms(ord,due,discount,taxrate) values(?,?,?,?)",
+            (oid, due.isoformat(), discount, rate))
+    return oid
 
 
 def create_order(c):
@@ -942,6 +959,16 @@ def dashboard():
     if request.args.get("tab") == "customers":
         return redirect("/?tab=billing")
     tab = TABS.get(request.args.get("tab"), "overview")
+    view = ""
+    if tab in ("orders", "billing"):
+        view = "invoices" if tab == "billing" else request.args.get("view", "active")
+        if request.args.get("repeat") and tab == "orders":
+            view = "create"
+        if view not in ("create", "active", "invoices", "payments", "history", "deliveries"):
+            abort(404)
+        if view in ("invoices", "payments", "create") and not g.sales:
+            abort(403)
+        tab = "billing" if view in ("invoices", "payments") else "orders"
     if (
         (tab in ("billing", "reports") and not g.sales)
         or (tab == "roasting" and not g.ops)
@@ -953,28 +980,34 @@ def dashboard():
     audit = tab == "inventory" and request.args.get("view") == "history"
     delivery = tab == "orders" and request.args.get("view") == "deliveries"
     queries = {}
-    context = dict(tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
+    context = dict(view=view, tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
 
     def read(key, sql, args=None):
         queries[key] = (sql, (g.b,) if args is None else args)
 
     if g.role == "owner":
         read("branches", "select id,name,state from branches order by id", ())
-    if tab in ("overview", "inventory", "roasting", "orders", "billing") and not (audit or delivery):
+    if (tab in ("overview", "inventory", "roasting") and not audit) or view == "create":
         read("products", "select * from products where b=? order by name")
     else:
         read("low", "select count(*) as n from products where b=? and stock-held<=minimum")
-    if tab in ("overview", "orders", "roasting", "inventory") and not audit:
+    if tab in ("overview", "orders", "roasting", "inventory") and not audit and view != "create":
         condition = ""
         if tab in ("inventory", "roasting"):
             condition = " and o.stage='waiting'"
+        elif view == "history":
+            condition = " and o.stage in ('closed','cancelled','delivered')"
+        elif view == "active" and not request.args.get("stage"):
+            condition = " and o.stage not in ('closed','cancelled','delivered')"
         elif delivery:
             condition = " and o.stage in ('invoiced','dispatched','delivered','closed')"
-        read("orders", """select o.*,c.name,exists(select 1 from invoices i where i.ord=o.id) as billed from orders o join customers c
+        read("orders", """select o.*,c.name,t.due as planned_due,t.discount as planned_discount,
+             t.taxrate as planned_rate,exists(select 1 from invoices i where i.ord=o.id) as billed
+             from orders o left join order_terms t on t.ord=o.id join customers c
              on c.id=o.customer where o.b=?""" + condition + " order by o.id desc")
     if g.sales:
         if tab in ("overview", "billing", "orders"):
-            read("bills", """select i.id,i.ord,i.issued,i.due,i.total,i.due_now,c.name,o.customer
+            read("bills", """select i.id,i.ord,i.issued,i.due,i.total,i.due_now,i.credited,c.name,o.customer
                  from balances i join orders o on i.ord=o.id join customers c on o.customer=c.id
                  where i.b=? order by i.id desc""")
         else:
@@ -982,6 +1015,9 @@ def dashboard():
     if tab == "orders":
         read("items", """select l.*,p.name,p.unit from lines l join products p
              on p.id=l.product where p.b=? order by l.id""")
+        if view == "active":
+            read("production", """select id,ord,status from batches where b=? and ord is not null
+                 and status in ('roasting','review','rework') order by id desc""")
         read("issues", "select * from exceptions where b=?")
         read("returns", """select r.*,l.ord,p.name from returns r join lines l
              on r.line=l.id join products p on p.id=l.product where r.b=?""")
@@ -1001,13 +1037,11 @@ def dashboard():
              join products p on r.dest=p.id join products s on r.src=s.id
              join users u on u.id=r.operator where r.b=? order by r.id desc""")
         read("photos", "select id,batch from photos where b=?")
-    if tab in ("billing", "orders") and g.sales and not delivery:
+    if view == "create":
         read("customers", "select id,name,phone,address,taxid from customers where b=? order by name")
-    if tab == "billing":
-        read("packed", """select o.id,c.name,sum((l.price*l.qty+500)/1000) as net
-             from orders o join customers c on c.id=o.customer join lines l on l.ord=o.id
-             where o.b=? and o.stage='packed' group by o.id,c.name order by o.id desc""")
+    if view == "payments":
         read("entries", "select * from entries where b=? order by id desc")
+    if view == "history" and g.sales:
         if PG_URL:
             # Never send complete historical invoice payloads on list pages.
             read("archive", """select id,source_id as source,customer,invoice as number,status,

@@ -214,6 +214,23 @@ class Flow(unittest.TestCase):
         self.post("direct_invoice", customer=2, fail=True, **dict(args, franchise=2))
         self.assertEqual(self.scalar("select count(*) from customers where b=2"), 0)
 
+    def test_workspace_views(self):
+        self.seed()
+        self.post("order", customer=1, product=2, qty=2, price=100,
+                  due="2099-01-01", discount=20, rate=5)
+        self.assertEqual(self.scalar("select discount from order_terms where ord=2"), 2000)
+        self.assertEqual(self.scalar("select stage from orders where id=2"), "waiting")
+        self.post("cancel", id=2)
+        self.assertNotIn(b'id="o2"', self.c.get("/?tab=orders").data)
+        self.assertIn(b'id="o2"', self.c.get("/?tab=orders&view=history").data)
+        self.login("ops")
+        for view in ("create", "payments", "invoices"):
+            self.assertEqual(self.c.get("/?tab=orders&view=" + view).status_code, 403)
+        for view in ("active", "history"):
+            res = self.c.get("/?tab=orders&view=" + view)
+            self.assertEqual(res.status_code, 200)
+            self.assertNotIn(b"Imported order archive", res.data)
+
     def test_guard(self):
         self.seed()
         self.assertEqual(self.c.post("/do/stock").status_code, 400)

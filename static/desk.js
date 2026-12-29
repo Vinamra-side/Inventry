@@ -333,3 +333,9 @@ if (catalog) {
  };
  filterStock();
 }
+function showSecurity(){
+ const panel=document.getElementById('security');
+ if(panel && location.hash==='#security') panel.open=true;
+}
+window.addEventListener('hashchange',showSecurity);
+showSecurity();

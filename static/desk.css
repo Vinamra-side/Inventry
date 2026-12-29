@@ -346,3 +346,21 @@ td{font-variant-numeric:tabular-nums}
  .history td details{width:100%}
  .stock-card strong{font-size:15px}
 }
+
+/* Franchise directory and role shortcuts */
+.role-bar,.locations,.location,.member,.permissions{overflow-wrap:anywhere;min-width:0}
+.role-bar{display:flex;align-items:center;flex-wrap:wrap;gap:14px}
+.role-bar div{margin-right:auto}
+.role-bar h2,.location h3,.location p,.permissions p{margin:0}
+.role-bar a,.location a{display:inline-flex;align-items:center;min-height:44px}
+.locations{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;margin-top:16px}
+.location{display:flex;flex-direction:column;gap:8px;padding:16px;background:var(--paper);border:1px solid var(--border);border-radius:14px}
+.location.selected{background:var(--soft);border-color:var(--accent)}
+.location form,.location a{margin-top:auto}
+.location mark{align-self:start}
+.member,.permissions{padding-block:14px;border-top:1px solid var(--border)}
+.member .panel-head{margin:0;flex-wrap:wrap}
+.member details,.permissions p{margin:8px 0 14px}
+.member form+form{padding-top:16px;margin-top:16px;border-top:1px solid var(--border)}
+.member button,.location button{white-space:normal;overflow-wrap:anywhere}
+#security:target{outline:2px solid var(--accent);outline-offset:4px}

@@ -231,6 +231,63 @@ class Flow(unittest.TestCase):
             self.assertEqual(res.status_code, 200)
             self.assertNotIn(b"Imported order archive", res.data)
 
+    def test_franchise_team(self):
+        page = self.c.get("/?tab=team").data
+        self.assertIn(b"Manage B", page)
+        self.post("switch", id=2)
+        self.post("account", scope=1, code=409, name="wrong", role="sales", password=self.password)
+        self.assertEqual(self.scalar("select count(*) from users where name='wrong'"), 0)
+        self.post("account", scope=2, name="new", role="admin", password=self.password)
+        self.assertEqual(self.scalar("select b from users where name='new'"), 2)
+        self.login("new")
+        self.assertNotIn(b"Manage A", self.c.get("/?tab=team").data)
+        self.post("switch", id=1, code=403)
+        for role in ("owner", "admin"):
+            self.post("account", name="test", role=role, password=self.password, code=403)
+        self.post("account", name="worker", role="sales", password=self.password)
+        uid = self.scalar("select id from users where name='worker'")
+        for action in ("toggle", "reset_password", "change_role"):
+            self.post(action, id=2, code=404)
+            self.post(action, id=4, code=403)
+        self.post("change_role", id=uid, role="admin", code=403)
+        manager = self.c
+        self.c = app.test_client()
+        self.login("worker")
+        self.assertEqual(self.c.get("/?tab=team").status_code, 403)
+        self.assertEqual(self.c.get("/?tab=roasting").status_code, 403)
+        self.post("reset_password", id=uid, code=403)
+        worker, self.c = self.c, manager
+        self.post("change_role", id=uid, role="operations")
+        self.assertEqual(worker.get("/").location, "/login")
+        self.c = worker
+        self.login("worker")
+        self.assertIn(b"Dispatch &amp; delivery", self.c.get("/").data)
+        self.assertEqual(self.c.get("/?tab=reports").status_code, 403)
+        self.c = manager
+        self.post("reset_password", id=uid, password="tiny", fail=True)
+        self.assertEqual(worker.get("/").status_code, 200)
+        self.post("reset_password", id=uid, password=secrets.token_urlsafe())
+        self.assertEqual(worker.get("/").location, "/login")
+        self.post("toggle", id=uid)
+        self.assertEqual(self.scalar("select active from users where name='worker'"), 0)
+
+    def test_personal_password(self):
+        self.post("toggle", id=1, code=403)
+        self.post("reset_password", id=1, code=403)
+        self.login("ops")
+        other = self.c
+        self.c = app.test_client()
+        self.login("ops")
+        password = secrets.token_urlsafe()
+        self.post("change_password", current="incorrect", password=password, fail=True)
+        self.post("change_password", current=self.password, password=password)
+        self.assertEqual(self.c.get("/").status_code, 200)
+        self.assertEqual(other.get("/").location, "/login")
+        self.assertFalse(self.scalar("select count(*) from events where instr(action,'%s')" % password))
+        self.password = password
+        self.c = app.test_client()
+        self.login("ops")
+
     def test_guard(self):
         self.seed()
         self.assertEqual(self.c.post("/do/stock").status_code, 400)

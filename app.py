@@ -301,12 +301,18 @@ def action(name, roles):
             if g.role not in roles.split():
                 abort(403)
             try:
+                if request.form.get("scope", str(g.b)) != str(g.b):
+                    abort(409, "Franchise changed. Reload this page before continuing.")
                 token = field("token")
                 require(bool(re.fullmatch("[0-9a-f]{32}", token)), "Refresh the form")
                 run("insert into requests(token) values(?)", (token,))
                 result = fn()
                 event(name + " " + str(result or ""))
                 g.db.commit()
+                if name == "switch":
+                    session["branch"] = result
+                elif name == "change_password":
+                    session["ver"] += 1
                 if name == "direct_invoice" or (name == "order" and request.form.get("immediate") == "yes"):
                     flash(f"Invoice F{g.b}-INV-{result:06d} saved")
                     return redirect(f"/?tab=orders&view=invoices#i{result}")
@@ -347,10 +353,10 @@ def create_branch():
 
 @action("switch", "owner")
 def switch():
-    session["branch"] = (
+    return (
         one("select id from branches where id=?", (field("id"),)) or abort(404)
     )[0]
-    return session["branch"]
+
 
 
 @action("profile", ADMIN)
@@ -361,28 +367,75 @@ def profile():
     )
 
 
+ROLE_NAMES = {
+    "owner": "Super admin",
+    "admin": "Franchise admin",
+    "sales": "Sales & accounts",
+    "operations": "Operations",
+}
+
+
+def assignable():
+    return ("admin", "sales", "operations") if g.role == "owner" else ("sales", "operations")
+
+
+def managed_user():
+    user = local("users", field("id"))
+    if user["id"] == g.u["id"] or user["role"] not in assignable():
+        abort(403)
+    return user
+
+
+def new_password():
+    password = request.form.get("password", "")
+    require(12 <= len(password) <= 240 and password.strip(), "Use 12–240 characters")
+    return generate_password_hash(password)
+
+
 @action("account", ADMIN)
 def account():
     role = field("role")
-    if role not in ("sales", "operations") and not (
-        g.role == "owner" and role in ("owner", "admin")
-    ):
+    if role not in assignable() and not (g.role == "owner" and role == "owner"):
         abort(403)
-    password = field("password")
-    require(len(password) >= 12, "Use at least 12 characters")
-    return run(
-        "insert into users(b,name,pass,role) values(?,?,?,?)",
-        (g.b, field("name"), generate_password_hash(password), role),
-    ).lastrowid
+    name = field("name")
+    run("insert into users(b,name,pass,role) values(?,?,?,?)", (g.b, name, new_password(), role))
+    return f"{name} · {ROLE_NAMES[role]}"
 
 
 @action("toggle", ADMIN)
 def toggle():
-    u = local("users", field("id"))
-    if u["role"] == "owner" or (u["role"] == "admin" and g.role != "owner"):
-        abort(403)
+    u = managed_user()
     run("update users set active=1-active, version=version+1 where id=?", (u["id"],))
-    return u["id"]
+    return ("disabled " if u["active"] else "enabled ") + u["name"]
+
+
+@action("change_role", ADMIN)
+def change_role():
+    u = managed_user()
+    role = field("role")
+    if role not in assignable():
+        abort(403)
+    require(role != u["role"], "Choose a different role")
+    run("update users set role=?, version=version+1 where id=?", (role, u["id"]))
+    return f"{u['name']} · {ROLE_NAMES[u['role']]} → {ROLE_NAMES[role]}"
+
+
+@action("reset_password", ADMIN)
+def reset_password():
+    u = managed_user()
+    run("update users set pass=?, version=version+1 where id=?", (new_password(), u["id"]))
+    return u["name"]
+
+
+@action("change_password", ADMIN + " sales operations")
+def change_password():
+    u = one("select pass from users where id=?", (g.u["id"],))
+    current = request.form.get("current", "")
+    require(check_password_hash(u["pass"], current), "Incorrect current password")
+    require(request.form.get("password") != current, "Choose a new password")
+    run("update users set pass=?, version=version+1 where id=?", (new_password(), g.u["id"]))
+
+
 
 
 @action("customer", SALES)
@@ -1024,7 +1077,16 @@ def dashboard():
     if tab == "overview" and g.ops:
         read("reviews", "select id,operator from batches where b=? and status='review'")
     if tab == "team":
-        read("users", "select id,name,role,active from users where b=?")
+        if g.role == "owner":
+            read("owners", "select name from users where role='owner' and active=1 order by name", ())
+            read("network", """select b.id,b.name,b.state,
+                (select count(*) from users where users.b=b.id and role='admin' and active=1) admins,
+                (select count(*) from users where users.b=b.id and role in ('sales','operations') and active=1) staff,
+                (select count(*) from orders where orders.b=b.id and stage not in ('cancelled','closed','delivered')) pending,
+                (select count(*) from products where products.b=b.id and stock-held<=minimum) low_stock
+                from branches b order by b.state,b.name""", ())
+        read("users", """select id,name,role,active from users where b=? and role!='owner'
+             order by case when role='admin' then 0 else 1 end,active desc,name""")
         read("events", "select * from events where b=? order by id desc limit 100")
     if tab == "inventory":
         read("moves", """select m.*,p.name from movements m join products p
@@ -1094,7 +1156,7 @@ def dashboard():
             context["products"], key=lambda p: (p["stock"]-p["held"] > p["minimum"], p["stock"]-p["held"])
         )[:6]
     context["net"] = net
-    return render_template("desk.html", **context)
+    return render_template("desk.html", roles=ROLE_NAMES, assignable=assignable(), **context)
 
 
 if __name__ == "__main__":

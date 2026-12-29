@@ -57,3 +57,40 @@ Use `python manage.py backup --file /private/path/new-backup.sqlite` for a consi
 ## Tests
 
 `python -m unittest discover -s tests -v` uses disposable SQLite databases and synthetic accounts. Run tests outside any live app process. The optional mobile smoke test uses Playwright and a local Chromium installation. Set CHROMIUM_PATH to your browser executable and run `python tests/mobile_smoke.py` from the project root.
+
+## React order tabs
+
+Orders & Invoices uses [Glide Pill Tabs by @henriquegpb](https://21st.dev/@henriquegpb/components/microkit-glide-pill-tabs).
+Flask renders the allowed links in `templates/desk.html`. The React entry in
+`components/order-tabs.tsx` reads their keys, labels, URLs and current page.
+The URL remains authoritative. Without JavaScript the links still work.
+The standalone example in `demo.tsx` uses the default categories and local state.
+No provider, icons or images are required.
+
+Use Node 22 or newer from the repository root.
+
+```sh
+npm ci
+npm run build:tabs
+```
+
+Commit the generated `static/glide.js` and `static/glide.css` alongside source changes.
+Flask serves them directly. The existing site styles live in `static/desk.css`.
+Tailwind v4 reads `styles/glide.css` and scans the component without applying a global reset.
+
+### Recreating the setup
+
+The Flask project already has manual shadcn configuration. In a fresh supported
+React project, run `npx shadcn@latest init` and select TypeScript. For a plain
+Flask host, install the build dependencies with these commands.
+
+```sh
+npm install react react-dom clsx tailwind-merge
+npm install -D typescript @types/react @types/react-dom esbuild tailwindcss @tailwindcss/cli
+mkdir -p components/ui styles lib
+```
+
+Use the checked-in `tsconfig.json`, `components.json`, `lib/utils.ts` and build script.
+The `@/*` alias points to the repository root. Keeping reusable controls under
+`components/ui` makes shadcn CLI output and imports such as
+`@/components/ui/microkit-glide-pill-tabs` resolve to the same files.

@@ -78,22 +78,30 @@ with sync_playwright() as w:
             assert not p.locator("form[action='/do/profile']").count()
             assert p.locator("#compose button[type=submit], #compose button:not([type])").last.is_enabled()
             p.click("a:text('Back to orders')")
-            # Check the diagonal transition before navigation replaces the document.
+            p.wait_for_selector(".glide-track [data-selected]")
+            def aligned():
+                p.wait_for_function("""() => {
+                    const track=document.querySelector('.glide-track');
+                    const selected=track?.querySelector('[data-selected]');
+                    if (!selected || track.querySelectorAll('[data-selected]').length!==1) return false;
+                    const pill=track.querySelector('.glide-indicator').getBoundingClientRect();
+                    const tab=selected.getBoundingClientRect();
+                    return pill.width>0 && Math.abs(tab.left-pill.left)<1.5 &&
+                        Math.abs(tab.width-pill.width)<1.5 &&
+                        tab.left>=-1 && tab.right<=innerWidth+1;
+                }""")
+            aligned()
+            p.click(".glide-track a:text('History')")
+            p.wait_for_selector(".glide-track a[aria-current]:text('History')")
+            aligned()
+            p.set_viewport_size({"width":320,"height":640})
+            aligned()
+            p.set_viewport_size({"width":390,"height":844})
+            p.locator(".glide-track [data-selected]").press("Home")
+            assert p.evaluate("document.activeElement.dataset.key") == "active"
+            p.emulate_media(reduced_motion="reduce")
+            assert p.eval_on_selector(".glide-indicator","el=>getComputedStyle(el).transitionDuration") == "0s"
             p.emulate_media(reduced_motion="no-preference")
-            p.evaluate("""document.addEventListener('click', () => {
-                const pill = document.querySelector('.sales-tabs .tab-glide');
-                sessionStorage.setItem('historyGlide', String(
-                    pill?.parentElement.textContent.trim() === 'History' &&
-                    pill.getAnimations().length === 1
-                ));
-            }, {once:true})""")
-            p.click(".sales-tabs a:text('History')")
-            p.wait_for_selector(".sales-tabs a[aria-current]:text('History')")
-            assert p.evaluate("sessionStorage.getItem('historyGlide')") == "true"
-            p.wait_for_selector(".sales-tabs .tab-glide", state="detached")
-            p.hover(".sales-tabs a:text('Active orders')")
-            assert p.evaluate("""Array.from(document.querySelectorAll('.sales-tabs a'))
-                .filter(a => getComputedStyle(a).backgroundColor !== 'rgba(0, 0, 0, 0)').length""") == 1
             p.get_by_text("Invoice items (1)").click()
             assert "Coffee · 1 kg · INR 125" in p.locator("#legacy-1").inner_text()
         assert p.evaluate("document.documentElement.scrollWidth<=innerWidth"), t

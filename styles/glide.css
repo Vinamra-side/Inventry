@@ -1,0 +1,53 @@
+/* Keep Tailwind's global reset out of the existing Flask pages. */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" source(none);
+@source "../components/ui/microkit-glide-pill-tabs.tsx";
+
+.glide-track {
+  border-color:var(--border,#ddd);
+  background:var(--card,light-dark(#f4f4f5,#252528));
+  isolation:isolate;
+  box-sizing:border-box;
+}
+.glide-indicator {background:var(--action,light-dark(#14181e,#f2f4f6))}
+.glide-hover {background:var(--soft,light-dark(#e5e5e6,#39393a))}
+.glide-track [data-pill-tab] {
+  color:var(--muted,light-dark(#555,#ccc));
+  -webkit-tap-highlight-color:transparent;
+  text-decoration:none;
+}
+.glide-track [data-pill-tab]:focus-visible {
+  outline:2px solid currentColor;
+  outline-offset:-4px;
+}
+.glide-track [data-selected] {color:light-dark(white,#101216)}
+[data-order-tabs] {margin-bottom:20px;min-width:0}
+[data-order-tabs] .glide-track {width:100%;overscroll-behavior-x:contain}
+[data-order-tabs] .glide-track [data-pill-tab] {
+  flex:1 0 auto;min-height:44px;font-size:14px;font-weight:750;
+  padding-inline:clamp(12px,2vw,24px);
+}
+[data-order-tabs] [data-pill-tab][data-selected] {color:white}
+@media (hover:hover) and (pointer:fine) {
+  [data-order-tabs] [data-pill-tab]:not([data-selected]):hover {color:var(--accent)}
+}
+@media(max-width:520px) {
+  [data-order-tabs] .glide-track [data-pill-tab] {font-size:13px;padding-inline:9px}
+}
+@media(prefers-reduced-motion:reduce) {
+  .glide-track * {transition:none!important}
+}
+/* Reserve the same row while the React bundle loads. */
+[data-order-tabs] > .sales-tabs {
+  display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;
+  margin:0;padding:4px;gap:2px;border-radius:999px;
+}
+[data-order-tabs] > .sales-tabs a {
+  display:flex;align-items:center;justify-content:center;white-space:nowrap;
+  min-height:44px;padding:0 clamp(12px,2vw,24px);border-radius:999px;
+  font-size:14px;font-weight:750;
+}
+[data-order-tabs] > .sales-tabs a[aria-current] {background:var(--action);color:white;box-shadow:none}
+@media(max-width:520px) {
+  [data-order-tabs] > .sales-tabs a {font-size:13px;padding-inline:9px}
+}

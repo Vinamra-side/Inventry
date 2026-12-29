@@ -3,7 +3,7 @@
 
   // Move one background immediately, then resume only the remaining motion
   // if a fast server response replaces this document mid-transition.
-  for (const group of document.querySelectorAll('.sales-tabs,.periods')) {
+  for (const group of document.querySelectorAll('.periods')) {
     const tabs = Array.from(group.querySelectorAll('a'));
     const current = group.querySelector('a[aria-current]');
     if (!current || !current.animate) continue;

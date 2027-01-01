@@ -307,13 +307,31 @@ class Flow(unittest.TestCase):
         self.assertLess(page.data.index(b'New batch'), page.data.index(b'id="batch-2"'))
         self.assertEqual(page.data.count(b'id="batch-1"'), 1)
         self.assertIn(b'capture="environment"', page.data)
-        self.assertIn(b'Show start time in notifications', page.data)
+        self.assertNotIn(b'Show start time in notifications', page.data)
+        self.assertNotIn(b'roast-alert-settings', page.data)
+        self.assertNotIn(b'notification-offer', page.data)
+        account = self.c.get("/?tab=account")
+        self.assertIn(b'class="roast-strip"', account.data)
+        self.assertIn(b'Roast #1 <strong role="timer"', account.data)
+        self.assertNotIn(b'Roast #2 <strong role="timer"', account.data)
         pic = io.BytesIO()
         Image.new("RGB", (5, 5)).save(pic, "JPEG")
         pic.seek(0)
         self.post("photos", id=2, images=[(pic, "camera.jpg"), (io.BytesIO(), "")])
         self.assertEqual(self.scalar("select count(*) from photos where batch=2"),1)
         self.assertEqual(self.scalar("select status from batches where id=1"),"roasting")
+
+    def test_notification_access(self):
+        for user in ("ops", "owner"):
+            first = self.login(user)
+            self.assertIn(b'id="notification-offer"', first.data)
+            self.assertNotIn(b'id="notification-offer"', self.c.get("/").data)
+            settings = self.c.get("/?tab=account")
+            self.assertIn(b'id="notification-settings"', settings.data)
+            self.assertIn(b'role="switch"', settings.data)
+            self.assertIn(b'/do/change_password', settings.data)
+        self.assertNotIn(b'id="notification-offer"', self.login("sales").data)
+        self.assertNotIn(b'id="notification-settings"', self.c.get("/?tab=account").data)
 
     def test_discard_and_roast_bell(self):
         self.seed()

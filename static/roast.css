@@ -5,8 +5,6 @@
 #workspace .live-roast .batch{border:0;padding:0}
 #workspace .live-roast .timer{text-align:center;letter-spacing:.04em}
 #workspace .live-roast .batch form{align-items:center;justify-content:space-between}
-#workspace .roast-notification{display:grid;gap:8px;margin-top:16px}
-#workspace .roast-notification button{background:var(--soft);color:var(--accent);min-height:48px}
 #workspace .bean-camera{display:grid;gap:8px;width:100%;grid-template-columns:repeat(2,minmax(0,1fr))}
 #workspace .capture-button{position:relative;display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;padding:8px;cursor:pointer;border-radius:16px;background:var(--soft);color:var(--accent);font-size:16px;text-align:center;overflow:hidden}
 #workspace .capture-button.gallery{background:transparent;color:var(--ink);border:1px solid var(--border)}
@@ -18,7 +16,5 @@
  #workspace .bean-camera{grid-template-columns:1fr}
  #workspace .live-roast .batch button{width:100%}
 }
-#workspace #roast-alert-settings{margin:0 0 24px}
-#workspace #roast-alert-settings button{justify-self:start}
 #workspace .live-roast .remove-control button{width:100%}
 #workspace #roast-history{scroll-margin-top:88px}

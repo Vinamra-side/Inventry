@@ -92,7 +92,7 @@
   <details class="popover">
     <summary class="avatar" aria-label="Account menu">{{g.u.name[:1]|upper}}</summary>
     <div><strong>{{g.u.name}}</strong>{{roles[g.role]}} · {{ "Company-wide" if g.role=="owner" else g.branch.name }}
-    {% if g.manage %}<a href="/?tab=team">Team and business details</a>{% endif %}<a href="/?tab=account">Change password</a>
+    {% if g.manage %}<a href="/?tab=team">Team and business details</a>{% endif %}<a href="/?tab=account">Account settings</a>
     <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{csrf()}}"><button>Sign out</button></form></div>
   </details>
   <button class="square" id="mode" type="button" aria-label="Switch theme"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><g class="sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g><path class="moon" d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg></button>
@@ -148,14 +148,48 @@
 {% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
 {% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% endmacro %}
 {% if tab=='roasting' and not compare %}
-<link rel="stylesheet" href="/static/roast.css?v=2">
-<script defer src="/static/roast.js?v=2"></script>
+<link rel="stylesheet" href="/static/roast.css?v=3">
+<script defer src="/static/roast.js?v=3"></script>
 {% endif %}
+{% if g.ops and (g.offer_notifications or tab=='account' or (tab=='roasting' and not compare)) %}
+<script defer src="/static/notifications.js?v=1" data-user="{{g.u.id}}" data-branch="{{g.b or ''}}" data-owner="{{1 if g.role=='owner' else 0}}"></script>
+
+{% if g.offer_notifications %}
+<dialog id="notification-offer" aria-labelledby="notification-title" aria-describedby="notification-info">
+  <div class="notification-symbol">{{icon('bell')}}</div>
+  <h2 id="notification-title">Enable roast notifications?</h2>
+  <p id="notification-info">Get a start-time alert on this device when you begin a roast. You can change this later in Account settings.</p>
+  <p data-notice role="status"></p>
+  <button type="button" data-enable>Enable notifications</button>
+  <button type="button" data-dismiss>Not now</button>
+</dialog>
+{% endif %}
+{% endif %}
+{% if my_timers or g.offer_notifications or (g.ops and tab=='account') %}<link rel="stylesheet" href="/static/notifications.css?v=1">{% endif %}
 <main data-location="{{g.b if g.role=='owner' and g.b else ''}}" id="workspace" tabindex="-1" class="{{tab}}">
+{% if my_timers %}
+<div class="roast-strip">
+{% for t in my_timers %}
+  <a href="/?tab=roasting{% if g.role=='owner' %}&location={{t.b}}{% endif %}#batch-{{t.id}}">
+    {{icon('clock')}} Roast #{{t.id}} <strong role="timer" data-start="{{t.start}}" data-end=""></strong>
+  </a>
+{% endfor %}
+</div>
+{% endif %}
 {% if tab=='account' %}
 <article class="stack password-settings">
 <small>Account · {{g.u.name}}</small>
-<h1>Change password</h1>
+<h1>Account settings</h1>
+{% if g.ops %}
+<section id="notification-settings" aria-label="Notifications">
+  <div><h2>Notifications</h2>
+    <button type="button" role="switch" aria-checked="false" aria-label="Roast notifications" aria-describedby="setting-note" disabled><span>Off</span></button>
+  </div>
+  <p>Get a notification on this device when you start a roast.</p>
+  <p id="setting-note" data-notice role="status"></p>
+</section>
+{% endif %}
+<h2>Change password</h2>
 {% for m in get_flashed_messages() %}<p class="notice" role="status">{{m}}</p>{% endfor %}
 
 {% call form('change_password') %}
@@ -190,14 +224,10 @@
 <section class="active-roasts" data-server-now="{{roast_now}}" aria-label="Active roasting">
 {% for r in batches if r.status=='roasting' %}
 <article class="live-roast" data-own="{{1 if r.operator==g.u.id else 0}}">{{roast_card(r)}}
-<div class="roast-notification"><button type="button" class="secondary" hidden>Show start time in notifications</button><span class="meta" role="status"></span></div>
+
 </article>
 {% endfor %}
 </section>
-<div id="roast-alert-settings" class="roast-notification" data-key="{{g.u.id}}-{{g.b}}">
-<button type="button" hidden>Enable roast notifications</button>
-<span class="meta" role="status"></span>
-</div>
 {% endif %}
 {% if view and view not in ('create','deliveries') %}
 <link rel="stylesheet" href="/static/glide.css?v=saiko27">

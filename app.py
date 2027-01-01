@@ -314,6 +314,8 @@ def login():
             session.clear()
             session.permanent = True
             session.update(uid=u["id"], ver=u["version"])
+            if u["role"] in ("operations", "admin", "owner"):
+                session["offer_notifications"] = True
             setup = u["role"] == "admin" and not billing_confirmed(u["b"])
             g.db.commit()
             return redirect("/billing-setup" if setup else "/")
@@ -1204,6 +1206,8 @@ def dashboard():
     tab = request.args.get("tab", "overview")
     if tab not in TABS:
         abort(404)
+    if tab == "overview" and g.ops:
+        g.offer_notifications = session.pop("offer_notifications", False)
     sales_home = g.role == 'owner' and tab == 'overview' and request.args.get('view') != 'work'
     if sales_home:
         tab = 'reports'
@@ -1261,6 +1265,12 @@ def dashboard():
         from alerts join branches on branches.id=alerts.b and branches.id not in ({REMOVED_BRANCHES})
         group by branches.id order by branches.name
     """,dict(loc=alert_location,sales=g.sales,ops=g.ops,today=today))
+    if g.ops and tab != "roasting" and any(n["running"] for n in context["notices"]):
+        context["my_timers"] = rows(f"""
+            select id,b,start from batches where operator=:uid and status='roasting'
+              and (:loc is null or b=:loc) and b not in ({REMOVED_BRANCHES})
+            order by start desc,id desc
+        """, dict(uid=g.u["id"],loc=alert_location))
     if tab == "account":
         return render_template("desk.html",roles=ROLE_NAMES,compare=g.b is None,**context)
     key = view or ("movements" if audit else tab)

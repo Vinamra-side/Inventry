@@ -1,11 +1,11 @@
-<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js?v=saiko27"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Sales' if sales_home else 'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else 'Orders & Invoices' if tab in ('orders','billing') and g.sales else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=saiko27"><script defer src="/static/desk.js?v=saiko27"></script><link rel="stylesheet" href="/static/motion.css?v=saiko27"><script defer src="/static/motion.js?v=saiko27"></script><link rel="stylesheet" href="/static/skin.css?v=nav30"><link rel="stylesheet" href="/static/hold-delete.css?v=2"><script defer src="/static/hold-delete.js?v=1"></script><body>
+<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js?v=saiko27"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Sales' if sales_home else 'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else 'Orders & Invoices' if tab in ('orders','billing') and g.sales else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=saiko27"><script defer src="/static/desk.js?v=roast2"></script><link rel="stylesheet" href="/static/motion.css?v=saiko27"><script defer src="/static/motion.js?v=saiko27"></script><link rel="stylesheet" href="/static/skin.css?v=nav30"><link rel="stylesheet" href="/static/hold-delete.css?v=2"><script defer src="/static/hold-delete.js?v=1"></script><body>
 {% macro form(name,id='',upload=false) %}<form method="post" action="/do/{{name}}" {% if upload %}enctype="multipart/form-data"{% endif %}><input type="hidden" name="csrf" value="{{csrf()}}"><input type="hidden" name="token" value="{{nonce()}}"><input type="hidden" name="tab" value="{{'roasting' if name=='start_roast' else tab}}"><input type="hidden" name="scope" value="{{g.b}}">{% if id %}<input type="hidden" name="id" value="{{id}}">{% endif %}{{caller()}}</form>{% endmacro %}
 {% macro inp(k,label,t='text',v='',req=true) %}<label>{{label}}<input name="{{k}}" type="{{t}}" value="{{v}}" {% if t=='number' %}min="{{'0.001' if k=='qty' and tab in ['orders','billing'] else '0.01' if k=='price' and tab in ['orders','billing'] else '0'}}" step="{{'0.001' if k in ['qty','minimum'] else '0.01'}}"{% endif %} {% if req %}required{% endif %}></label>{% endmacro %}
 {% macro pick(name='id',kind='',label='Product',req=true) %}<label>{{label}}<select name="{{name}}" {% if req %}required{% endif %}><option value="">Choose item</option>{% for p in products if not kind or p.kind==kind %}<option value="{{p.id}}" {% if g.sales %}data-price="{{p.price/100 if p.price else ''}}"{% endif %} data-free="{{p.stock-p.held}}">{{p.name}} · {{p.unit}} · {{(p.stock-p.held)|qty}} free</option>{% endfor %}</select></label>{% endmacro %}
 {% macro billno(i) %}F{{g.b}}-INV-{{'%06d'|format(i.id)}}{% endmacro %}
 {% macro cid(i) %}F{{g.b}}-C{{'%05d'|format(i)}}{% endmacro %}
 {% macro print_link(i) %}<a class="print-invoice" target="_blank" rel="noopener" href="/invoices/{{i.id}}/print" aria-label="Print invoice {{billno(i)}}">Print</a>{% endmacro %}
-{% macro pdf(i) %}<a href="/pdf/{{i.id}}" target="_blank">{{billno(i)}} ↗</a>{% endmacro %}
+{% macro pdf(i) %}<a href="/pdf/{{i.id}}" target="_blank">{{billno(i)}}</a>{% endmacro %}
 {% macro address(p=none) %}{{inp('name','Business name','text',p.name if p else '')}}{{inp('state','State','text',p.state if p else '')}}{{inp('address','Billing address','text',p.address if p else '')}}{{inp('taxid','Tax ID (optional)','text',p.taxid if p else '',false)}}{% endmacro %}
 {% macro invoice_setup(values) %}
 {% if settings_available() %}
@@ -126,6 +126,24 @@
 <div class="panel-head"><div><small>{{category}}</small><h2>{{title}}</h2></div>{% if key %}<i>{{icon(key)}}</i>{% endif %}</div>
 {% endmacro %}
 {% macro empty(key,title) %}<div class="empty"><i>{{icon(key)}}</i><strong>{{title}}</strong></div>{% endmacro %}
+{% macro roast_card(r) %}<section class="batch" id="batch-{{r.id}}" data-batch="{{r.id}}"><div class="panel-head"><small>Batch {{r.id}} · {{r.staff}} · {{'Order #' ~ r.ord if r.ord else 'Stock'}}</small><mark class="{{'ok' if r.status=='approved' else 'out' if r.status=='rejected' else 'low'}}">{{r.status}}</mark></div><h2>{{r.raw}} → {{r.name}}</h2><strong class="timer" aria-label="Roasting time" role="timer" data-start="{{r.start}}" data-end="{{r.finish or ''}}"></strong>Input {{r.input|qty}} {{r.unit}} {% if r.finish %} · Output {{r.output|qty}} {{r.unit}} · Yield {{(100*r.output/r.input)|round(1)}}%{% endif %}<p>{{r.reason or ''}}</p>
+{% for p in photos if p.batch==r.id %}<a href="/photo/{{p.id}}" target="_blank"><img width="100" src="/photo/{{p.id}}" alt="Roasted beans"></a>{% endfor %}
+{% if r.status=='roasting' %}{% call form('complete_roast',r.id) %}<div><small>Calculated output</small><br><strong>{{r.input|roast_output|qty}} {{r.unit}}</strong><div class="meta">85% yield · 15% roasting loss</div></div><button>Complete roasting</button>{% endcall %}
+{% elif r.status=='review' %}{% call form('photos',r.id,true) %}<div class="bean-camera">
+  <label class="capture-button">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4v14H3Z"/><circle cx="12" cy="13" r="4"/></svg>
+    Take photo<input name="images" type="file" accept="image/*" capture="environment">
+  </label>
+  <label class="capture-button gallery">Choose photos<input name="images" type="file" accept="image/jpeg,image/webp,image/png" multiple></label>
+  <span class="meta" role="status">Optional · Up to 6 photos per batch</span>
+  <button>Upload photos</button>
+</div>{% endcall %}
+{% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
+{% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% endmacro %}
+{% if tab=='roasting' and not compare %}
+<link rel="stylesheet" href="/static/roast.css?v=1">
+<script defer src="/static/roast.js?v=1"></script>
+{% endif %}
 <main data-location="{{g.b if g.role=='owner' and g.b else ''}}" id="workspace" tabindex="-1" class="{{tab}}">
 {% if tab=='account' %}
 <article class="stack password-settings">
@@ -159,6 +177,15 @@
 {% if tab=='overview' %}<h1>Operations</h1>{% endif %}<section class="franchise-picker" aria-label="Select franchise">
 <a class="all" href="{{base}}&scope=all" {% if compare %}aria-current="page"{% endif %}>All franchises</a>
 {% for b in branches %}<a class="all" href="{{base}}&location={{b.id}}" {% if b.id==g.b %}aria-current="page"{% endif %}>{{b.name}} · {{b.state}}</a>{% endfor %}
+</section>
+{% endif %}
+{% if tab=='roasting' and not compare %}
+<section class="active-roasts" data-server-now="{{roast_now}}" aria-label="Active roasting">
+{% for r in batches if r.status=='roasting' %}
+<article class="live-roast">{{roast_card(r)}}
+<div class="roast-notification"><button type="button" class="secondary" hidden>Show start time in notifications</button><span class="meta" role="status"></span></div>
+</article>
+{% endfor %}
 </section>
 {% endif %}
 {% if view and view not in ('create','deliveries') %}
@@ -307,13 +334,9 @@
 <table><thead><tr><th>Date</th><th>Item</th><th>Change</th><th>Reason</th><th>Recorded by</th></tr></thead><tbody>{% for m in moves %}<tr data-search><td>{{m.created[:16]}}</td><td>{{m.name}}</td><td>{{m.qty|qty}}</td><td>{{m.reason}}</td><td>{{m.actor}}</td></tr>{% endfor %}</tbody></table>
 {% if not moves %}{{empty('inventory','No stock movements yet')}}{% endif %}</article>
 {% elif tab=='roasting' %}
-<section class="split"><article class="stack">{{heading('Roasting','New batch','roasting')}}{{roast_form()}}</article><article class="list">{{heading('Production','Roasting batches')}}
-{% for r in batches %}<section class="batch"{% if g.role=="operations" %} id="batch-{{r.id}}"{% endif %}><div class="panel-head"><small>Batch {{r.id}} · {{r.staff}} · {{'Order #' ~ r.ord if r.ord else 'Stock'}}</small><mark class="{{'ok' if r.status=='approved' else 'out' if r.status=='rejected' else 'low'}}">{{r.status}}</mark></div><h2>{{r.raw}} → {{r.name}}</h2><strong class="timer" aria-label="Roasting time" role="timer" data-start="{{r.start}}" data-end="{{r.finish or ''}}"></strong> · Input {{r.input|qty}} {{r.unit}} {% if r.finish %} · Output {{r.output|qty}} {{r.unit}} · Yield {{(100*r.output/r.input)|round(1)}}%{% endif %}<p>{{r.reason or ''}}</p>
-{% for p in photos if p.batch==r.id %}<a href="/photo/{{p.id}}" target="_blank"><img width="100" src="/photo/{{p.id}}" alt="Roasted beans"></a>{% endfor %}
-{% if r.status=='roasting' %}{% call form('complete_roast',r.id) %}<div><small>Calculated output</small><br><strong>{{r.input|roast_output|qty}} {{r.unit}}</strong><div class="meta">85% yield · 15% roasting loss</div></div><button>Complete roasting</button>{% endcall %}
-{% elif r.status=='review' %}{% call form('photos',r.id,true) %}<label>Bean photos (optional)<input type="file" multiple name="images" accept="image/jpeg,image/webp,image/png" required></label><button>Upload images</button>{% endcall %}
-{% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
-{% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% else %}{{empty('roasting','No batches yet')}}<p class="hint">Start a batch to track roasting time and upload bean photos.</p>{% endfor %}</article></section>
+<section class="split"><article class="stack">{{heading('Roasting','New batch','roasting')}}{{roast_form()}}</article>
+<article class="list">{{heading('Production','Roasting history')}}
+{% for r in batches if r.status!='roasting' %}{{roast_card(r)}}{% else %}{{empty('roasting','No completed batches yet')}}{% endfor %}</article></section>
 {% elif tab=='billing' %}
 {% set amounts=namespace(open=0,late=0,count=0) %}
 {% for i in bills if i.due_now>0 %}
@@ -342,7 +365,7 @@
 </div>
 {% if view=='invoices' %}<div class="bill-actions">{{print_link(i)}}<button type="button" data-share="{{i.id}}">Share PDF</button><a href="/?tab=orders&view=payments#i{{i.id}}">View balance →</a></div>{% else %}
 {% if i.due_now>0 %}<details><summary>Payment reminder</summary><p>Hello {{i.name}}, the outstanding balance for {{billno(i)}} is INR {{i.due_now|money}}, due {{i.due}}. Please share the payment reference once paid.</p></details>{% endif %}
-{% for e in entries if e.invoice==i.id %}<p><a href="/pdf/{{i.id}}/{{e.id}}" target="_blank">{{e.kind|title}} #{{e.id}} ↗</a> · {{e.amount|money}} · {{e.ref}} · {{e.created}}</p>{% endfor %}
+{% for e in entries if e.invoice==i.id %}<p><a href="/pdf/{{i.id}}/{{e.id}}" target="_blank">{{e.kind|title}} #{{e.id}}</a> · {{e.amount|money}} · {{e.ref}} · {{e.created}}</p>{% endfor %}
 {% if g.manage or i.due_now>0 %}{% call form('entry',i.id) %}<label>Entry type<select name="kind">{% if i.due_now>0 %}<option value="payment">Receive payment</option>{% endif %}{% if g.manage %}{% if i.due_now<0 %}<option value="refund">Record refund</option>{% endif %}<option value="credit">Credit note</option>{% endif %}</select></label>{{inp('amount','Amount INR','number')}}{{inp('ref','Unique reference or reason')}}<button>Post entry</button>{% endcall %}{% endif %}{% endif %}</section>
 {% endif %}{% endfor %}
 {% if not shown.count %}
@@ -384,7 +407,7 @@
 {% endif %}
 <article>{{heading('Last ' ~ days ~ ' days','Franchise performance','reports')}}
 <div class="sales-list"><table><thead><tr><th>Franchise</th><th>Invoices</th><th>Sales after credits</th><th>Previous period</th><th>Credits</th><th>Net collected</th><th>Outstanding</th><th>Balance</th></tr></thead><tbody>
-{% for r in summary %}<tr><td>{% if not scope %}<a href="/?tab={{'overview' if sales_home else 'reports'}}&days={{days}}&scope={{r.id}}">{{r.name}} ↗</a>{% else %}{{r.name}}{% endif %}<br>{{r.state}}</td><td>{{r['count']}}</td><td>₹{{r.sales|money}}{% if not scope and t.sales %}<progress aria-label="{{r.name}} sales share" max="{{t.sales}}" value="{{r.sales}}"></progress>{{(100*r.sales/t.sales)|round(1)}}%{% endif %}</td><td>₹{{r.previous|money}}</td><td>₹{{r.credits|money}}</td><td>₹{{r.collected|money}}</td><td>₹{{r.outstanding|money}}</td><td>₹{{(r.outstanding-r.refundable)|money}}</td></tr>{% endfor %}
+{% for r in summary %}<tr><td>{% if not scope %}<a href="/?tab={{'overview' if sales_home else 'reports'}}&days={{days}}&scope={{r.id}}">{{r.name}}</a>{% else %}{{r.name}}{% endif %}<br>{{r.state}}</td><td>{{r['count']}}</td><td>₹{{r.sales|money}}{% if not scope and t.sales %}<progress aria-label="{{r.name}} sales share" max="{{t.sales}}" value="{{r.sales}}"></progress>{{(100*r.sales/t.sales)|round(1)}}%{% endif %}</td><td>₹{{r.previous|money}}</td><td>₹{{r.credits|money}}</td><td>₹{{r.collected|money}}</td><td>₹{{r.outstanding|money}}</td><td>₹{{(r.outstanding-r.refundable)|money}}</td></tr>{% endfor %}
 </tbody></table></div></article>
 {% if sales_home %}
 <a class="button secondary" href="/?tab=overview&view=work#queue">Work queue →</a>

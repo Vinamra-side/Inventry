@@ -1,11 +1,20 @@
 const all = s => document.querySelectorAll(s);
-function tick(){
- for(const el of all('[data-start]')){
-  const t=Math.max(0,Math.floor((Number(el.dataset.end)||Date.now()/1000)-Number(el.dataset.start)));
-  el.textContent=[Math.floor(t/3600),Math.floor(t/60)%60,t%60].map(v=>String(v).padStart(2,'0')).join(':');
+const clocks = [...all('[data-start]')];
+const live = clocks.filter(el => !el.dataset.end);
+const serverNow = Number(document.querySelector('[data-server-now]')?.dataset.serverNow);
+const clockOffset = serverNow ? serverNow - Date.now()/1000 : 0;
+function tick(timers) {
+ for (const el of timers) {
+  const elapsed = Math.max(0, Math.floor((Number(el.dataset.end) || Date.now()/1000 + clockOffset) - Number(el.dataset.start)));
+  el.textContent = [Math.floor(elapsed/3600),Math.floor(elapsed/60)%60,elapsed%60].map(v=>String(v).padStart(2,'0')).join(':');
  }
 }
-tick();if(document.querySelector('[data-start]'))setInterval(tick,1000);
+tick(clocks);
+if (live.length) {
+ setInterval(() => { if (!document.hidden) tick(live); },1000);
+ document.addEventListener('visibilitychange', () => tick(live));
+ window.addEventListener('pageshow', () => tick(live));
+}
 const search = document.querySelector('#search');
 if (search) {
  const records = [...all('[data-search]')];

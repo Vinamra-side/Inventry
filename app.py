@@ -293,6 +293,8 @@ def headers(r):
             "Referrer-Policy": "no-referrer",
         }
     )
+    if request.endpoint == "dashboard" and request.args.get("tab") == "roasting":
+        r.headers["Content-Security-Policy"] += "; img-src 'self' blob:"
     return r
 
 
@@ -363,6 +365,8 @@ def action(name, roles):
                     flash(f"Invoice F{g.b}-INV-{result:06d} saved")
                     return redirect(f"/?tab=orders&view=invoices#i{result}")
                 flash(name.replace("_", " ").capitalize() + " saved")
+                if name in ("start_roast", "rework", "complete_roast", "photos"):
+                    return redirect(f"/?tab=roasting#batch-{result}")
                 if name == "order":
                     return redirect(f"/?tab=orders&view=active#o{result}")
             except (ValueError, *DB_ERRORS) as exc:
@@ -857,7 +861,7 @@ def photos():
 
     batch = local("batches", field("id"))
     require(batch["status"] == "review", "Complete roasting before uploading")
-    files = request.files.getlist("images")
+    files = [f for f in request.files.getlist("images") if f.filename]
     require(
         0
         < len(files)
@@ -1337,6 +1341,7 @@ def dashboard():
             read("purchases", """select po.id,po.supplier,po.qty,po.received,p.name from purchases po join products p
                  on po.product=p.id where po.b=? and po.received=0 order by po.id desc""")
     if tab == "roasting":
+        context["roast_now"] = int(time.time())
         read("batches", """select r.*,p.name,p.unit,s.name raw,u.name staff from batches r
              join products p on r.dest=p.id join products s on r.src=s.id
              join users u on u.id=r.operator where r.b=? order by r.id desc""")

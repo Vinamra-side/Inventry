@@ -295,6 +295,26 @@ class Flow(unittest.TestCase):
         self.assertEqual(denied.status_code,403)
         self.assertIn(b"Access restricted",denied.data)
 
+    def test_roast_priority_and_camera(self):
+        self.seed()
+        self.login("ops")
+        for i in range(2):
+            self.post("start_roast", src=1, dest=2, qty=1, tab="inventory")
+        self.post("complete_roast", id=2)
+        page = self.c.get("/?tab=roasting")
+        self.assertIn("img-src 'self' blob:", page.headers["Content-Security-Policy"])
+        self.assertLess(page.data.index(b'id="batch-1"'), page.data.index(b'New batch'))
+        self.assertLess(page.data.index(b'New batch'), page.data.index(b'id="batch-2"'))
+        self.assertEqual(page.data.count(b'id="batch-1"'), 1)
+        self.assertIn(b'capture="environment"', page.data)
+        self.assertIn(b'Show start time in notifications', page.data)
+        pic = io.BytesIO()
+        Image.new("RGB", (5, 5)).save(pic, "JPEG")
+        pic.seek(0)
+        self.post("photos", id=2, images=[(pic, "camera.jpg"), (io.BytesIO(), "")])
+        self.assertEqual(self.scalar("select count(*) from photos where batch=2"),1)
+        self.assertEqual(self.scalar("select status from batches where id=1"),"roasting")
+
     def test_direct_invoice(self):
         self.seed()
         self.assertEqual(self.c.get("/?tab=customers").location, "/?tab=billing")

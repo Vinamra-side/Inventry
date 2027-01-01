@@ -41,3 +41,6 @@ CREATE TABLE IF NOT EXISTS print_settings(
     payload TEXT NOT NULL,
     PRIMARY KEY(b, invoice)
 );
+
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;

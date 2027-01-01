@@ -1,6 +1,6 @@
 PRAGMA foreign_keys=ON;
-CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,state TEXT,address TEXT,taxid TEXT);
-CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,b INTEGER REFERENCES branches,name TEXT UNIQUE COLLATE NOCASE,pass TEXT,role TEXT CHECK(role IN ('owner','admin','sales','operations')),active INTEGER DEFAULT 1,version INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS branches(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,state TEXT,address TEXT,taxid TEXT,deleted_at TEXT);
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,b INTEGER REFERENCES branches,name TEXT UNIQUE COLLATE NOCASE,pass TEXT,role TEXT CHECK(role IN ('owner','admin','sales','operations')),active INTEGER DEFAULT 1,version INTEGER DEFAULT 0,deleted_at TEXT);
 CREATE TABLE IF NOT EXISTS attempts(ip TEXT,ts INTEGER);
 CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY,b INTEGER REFERENCES branches,name TEXT,phone TEXT,address TEXT,taxid TEXT,unique(b,phone,name));
 CREATE TABLE IF NOT EXISTS products(id INTEGER PRIMARY KEY,b INTEGER REFERENCES branches,name TEXT COLLATE NOCASE,kind TEXT,unit TEXT,price INTEGER,stock INTEGER DEFAULT 0,held INTEGER DEFAULT 0,minimum INTEGER,unique(b,name),check(stock>=held AND held>=0));

@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js?v=saiko27"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Sales' if sales_home else 'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else 'Orders & Invoices' if tab in ('orders','billing') and g.sales else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=saiko27"><script defer src="/static/desk.js?v=saiko27"></script><link rel="stylesheet" href="/static/motion.css?v=saiko27"><script defer src="/static/motion.js?v=saiko27"></script><link rel="stylesheet" href="/static/skin.css?v=nav30"><body>
+<!doctype html><html lang="en"><meta name="theme-color" content="#d94b9b"><script src="/static/theme.js?v=saiko27"></script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="manifest" href="/static/manifest.webmanifest"><title>{{'Sales' if sales_home else 'Deliveries' if tab=='orders' and request.args.view=='deliveries' else 'Stock history' if tab=='inventory' and request.args.view=='history' else 'Orders & Invoices' if tab in ('orders','billing') and g.sales else tab|title}} | Saiko</title><link rel="stylesheet" href="/static/desk.css?v=saiko27"><script defer src="/static/desk.js?v=saiko27"></script><link rel="stylesheet" href="/static/motion.css?v=saiko27"><script defer src="/static/motion.js?v=saiko27"></script><link rel="stylesheet" href="/static/skin.css?v=nav30"><link rel="stylesheet" href="/static/hold-delete.css?v=1"><script defer src="/static/hold-delete.js?v=1"></script><body>
 {% macro form(name,id='',upload=false) %}<form method="post" action="/do/{{name}}" {% if upload %}enctype="multipart/form-data"{% endif %}><input type="hidden" name="csrf" value="{{csrf()}}"><input type="hidden" name="token" value="{{nonce()}}"><input type="hidden" name="tab" value="{{'roasting' if name=='start_roast' else tab}}"><input type="hidden" name="scope" value="{{g.b}}">{% if id %}<input type="hidden" name="id" value="{{id}}">{% endif %}{{caller()}}</form>{% endmacro %}
 {% macro inp(k,label,t='text',v='',req=true) %}<label>{{label}}<input name="{{k}}" type="{{t}}" value="{{v}}" {% if t=='number' %}min="{{'0.001' if k=='qty' and tab in ['orders','billing'] else '0.01' if k=='price' and tab in ['orders','billing'] else '0'}}" step="{{'0.001' if k in ['qty','minimum'] else '0.01'}}"{% endif %} {% if req %}required{% endif %}></label>{% endmacro %}
 {% macro pick(name='id',kind='',label='Product',req=true) %}<label>{{label}}<select name="{{name}}" {% if req %}required{% endif %}><option value="">Choose item</option>{% for p in products if not kind or p.kind==kind %}<option value="{{p.id}}" {% if g.sales %}data-price="{{p.price/100 if p.price else ''}}"{% endif %} data-free="{{p.stock-p.held}}">{{p.name}} · {{p.unit}} · {{(p.stock-p.held)|qty}} free</option>{% endfor %}</select></label>{% endmacro %}
@@ -393,6 +393,14 @@
 {% for r in report %}<tr><td>{{r.name}}</td><td>{{r.location}}</td><td>{{r.sold|qty}} {{r.unit}}</td><td>₹{{r.gross|money}}</td></tr>{% endfor %}</table>{% if not report %}{{empty('reports','No deliveries in this period')}}{% endif %}</article>
 {% else %}<article>{{heading('30-day forecast · ' ~ location,'Bean demand','reports')}}<p class="meta">Forecasts use average daily sales. Bars show available stock against 30 days of demand.</p><table><tr><th>Product</th><th>Sold</th><th>Gross INR</th><th>Next 30 days</th><th>Days of free stock</th></tr>{% for r in report %}<tr><td>{{r.name}} · {{r.unit}}{% if not scope %}<br><small>{{r.location}}</small>{% endif %}</td><td>{{r.sold|qty}}</td><td>{{r.gross|money}}</td><td>{{(r.sold*30/days)|qty}}</td>{% set cover=(r.stock-r.held)*days/r.sold %}<td><span class="coverage">{{cover|round(1)}} days<progress aria-label="Stock coverage out of 30 days" max="30" value="{{[cover,30]|min}}"></progress></span></td></tr>{% endfor %}</table>{% if not report %}{{empty('reports','No deliveries in this period')}}{% endif %}</article>{% endif %}
 {% elif tab=='team' %}
+{% macro remove_button(action, entity, label, explanation) %}
+<div class="remove-control">
+  <p class="meta" id="{{action}}-{{entity.id}}">{{explanation}} Hold for 2 seconds to confirm.</p>
+  {% call form(action,entity.id) %}
+    <button type="button" class="hold-delete" aria-describedby="{{action}}-{{entity.id}}" aria-label="Hold to delete {{entity.name}}">{{label}}</button>
+  {% endcall %}
+</div>
+{% endmacro %}
 {% macro password_box() %}<label>New password<input type="password" name="password" autocomplete="new-password" required minlength="12" maxlength="240" placeholder="At least 12 characters"></label>{% endmacro %}
 <details><summary>Business{% if settings_available() %} &amp; bank{% endif %} details · {{g.branch.name}}</summary>{% call form('profile') %}{{address(g.branch)}}{{invoice_setup(defaults)}}<button>Save franchise details</button>{% endcall %}</details>
 <section class="split" id="directory">
@@ -425,6 +433,7 @@
 {% call form('change_role',u.id) %}<label>Role<select name="role">{% for k in assignable %}<option value="{{k}}" {{'selected' if k==u.role}}>{{roles[k]}}</option>{% endfor %}</select></label><button>Change role</button>{% endcall %}
 {% call form('reset_password',u.id) %}{{password_box()}}<button>Reset password</button>{% endcall %}
 {% call form('toggle',u.id) %}<button>{{'Disable' if u.active else 'Enable'}} {{u.name}}</button>{% endcall %}
+{{remove_button('delete_id',u,'Hold to delete ID','Removes this login and ends its sessions. Activity history is kept.')}}
 </details>
 {% endif %}
 </section>
@@ -432,5 +441,10 @@
 {% endfor %}
 {% else %}<p>No accounts at this location yet. Add a franchise admin to manage employees.</p>{% endif %}
 </article></section>
+{% if g.role=='owner' %}
+<details><summary>Delete franchise · {{g.branch.name}}</summary>
+{{remove_button('delete_franchise',g.branch,'Hold to delete franchise','Removes this franchise from all active views and disables all its team logins. Invoices and stock records remain archived.')}}
+</details>
+{% endif %}
 <details><summary>Recent activity</summary>{% for e in events %}<p>{{e.created}} · {{e.actor}} · {{e.action}}</p>{% endfor %}</details>
 {% endif %}{% endif %}</main><script defer src="/static/workspace.js?v=saiko27"></script></body></html>

@@ -23,7 +23,7 @@ def periods(day):
 def generate(db, day, folder):
     folder.mkdir(exist_ok=True, mode=0o700)
     for label, start in periods(day):
-        for (b,) in db.execute("select id from branches"):
+        for (b,) in db.execute("select id from branches where deleted_at is null"):
             args = (b, start.isoformat(), day.isoformat())
             invoices = db.execute(
                 "select id,issued,total,credited,due_now from balances where b=? and issued>=? and issued<?",

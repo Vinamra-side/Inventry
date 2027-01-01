@@ -72,6 +72,9 @@ def init():
 
     db = connect()
     db.executescript((ROOT / "schema.sql").read_text())
+    for table in ("users", "branches"):
+        if "deleted_at" not in {row[1] for row in db.execute(f"pragma table_info({table})")}:
+            db.execute(f"alter table {table} add column deleted_at text")
     db.commit()
     db.close()
 
@@ -102,7 +105,7 @@ def local(table, id):
         "balances": "SELECT * FROM balances WHERE id=? AND b=?",
         "entries": "SELECT * FROM entries WHERE id=? AND b=?",
         "purchases": "SELECT * FROM purchases WHERE id=? AND b=?",
-        "users": "SELECT * FROM users WHERE id=? AND b=?",
+        "users": "SELECT * FROM users WHERE id=? AND b=? AND deleted_at IS NULL",
         "archive": "SELECT * FROM archive WHERE id=? AND b=?",
     }
     return one(queries[table], (id, g.b)) or abort(404)
@@ -232,8 +235,8 @@ def guard():
         """select u.id as uid,u.name as username,u.role,
                   b.id,b.name,b.state,b.address,b.taxid
            from users u left join branches b
-           on b.id=case when u.role='owner' then ? else u.b end
-           where u.id=? and u.active=1 and u.version=?""",
+           on b.id=case when u.role='owner' then ? else u.b end and b.deleted_at is null
+           where u.id=? and u.active=1 and u.deleted_at is null and u.version=?""",
         (location, session.get("uid"), session.get("ver")),
     )
     if not account:
@@ -296,7 +299,7 @@ def login():
         if one("select count(*) from attempts where ip=?", (ip,))[0] >= 12:
             abort(429)
         u = one(
-            "select * from users where lower(name)=lower(?) and active=1",
+            "select * from users where lower(name)=lower(?) and active=1 and deleted_at is null",
             (request.form.get("name", ""),),
         )
         if u and check_password_hash(u["pass"], request.form.get("password", "")):
@@ -336,6 +339,12 @@ def action(name, roles):
                 result = fn()
                 event(name + " " + str(result or ""))
                 g.db.commit()
+                if name in ("delete_franchise", "delete_id"):
+                    if name == "delete_franchise":
+                        session.pop("operating_location", None)
+                        g.b = None
+                    flash(f"{result} removed from the active directory.")
+                    return redirect("/?tab=team")
                 if name == "change_password":
                     session["ver"] += 1
                 if name == "direct_invoice" or (name == "order" and request.form.get("immediate") == "yes"):
@@ -491,6 +500,26 @@ def account():
     name = field("name")
     run("insert into users(b,name,pass,role) values(?,?,?,?)", (g.b, name, new_password(), role))
     return f"{name} · {ROLE_NAMES[role]}"
+
+
+@action("delete_id", ADMIN)
+def delete_id():
+    member = managed_user()
+    require(request.form.get("held") == "yes", "Hold the delete button to confirm")
+    run("""update users set active=0, version=version+1, deleted_at=CURRENT_TIMESTAMP
+           where id=? and b=? and role!='owner'""", (member["id"], g.b))
+    return member["name"]
+
+
+@action("delete_franchise", "owner")
+def delete_franchise():
+    if not g.b or field("id") != str(g.b):
+        abort(403)
+    require(request.form.get("held") == "yes", "Hold the delete button to confirm")
+    run("""update users set active=0, version=version+1, deleted_at=CURRENT_TIMESTAMP
+           where b=? and role!='owner' and deleted_at is null""", (g.b,))
+    run("update branches set deleted_at=CURRENT_TIMESTAMP where id=?", (g.b,))
+    return g.branch["name"]
 
 
 @action("toggle", ADMIN)
@@ -671,7 +700,7 @@ def receive():
 def transfer():
     p = local("products", field("id"))
     dest = one(
-        "select * from products where b=? and lower(name)=lower(?) and unit=? and kind=?",
+        "select * from products where b=? and lower(name)=lower(?) and unit=? and kind=? and b in (select id from branches where deleted_at is null)",
         (field("to"), p["name"], p["unit"], p["kind"]),
     )
     require(dest and dest["b"] != g.b, "Create matching product at destination first")
@@ -1170,7 +1199,7 @@ def dashboard():
         queries[key] = (sql, (g.b,) if args is None else args)
 
     if g.role == "owner":
-        read("branches", "select id,name,state from branches order by id", ())
+        read("branches", "select id,name,state from branches where deleted_at is null order by id", ())
     alert_location = g.b
     if tab=="reports" and g.role=="owner" and request.args.get("scope","all")!="all":
         alert_location=request.args.get("scope")
@@ -1183,7 +1212,7 @@ def dashboard():
             where :sales and due<:today and due_now>0 and (:loc is null or b=:loc) group by b
         )
         select branches.id, branches.name, sum(low) low, sum(late) late
-        from alerts join branches on branches.id=alerts.b
+        from alerts join branches on branches.id=alerts.b and branches.deleted_at is null
         group by branches.id order by branches.name
     """,dict(loc=alert_location,sales=g.sales,today=today))
     if tab == "account":
@@ -1215,13 +1244,15 @@ def dashboard():
         # Only fixed expressions from the definitions above enter this query.
         columns=", ".join(f"{expr} as n{i}" for i,(_,expr) in enumerate(fields))
         query=f"select b,{columns} from {table} where {condition}"
-        if not compare:
+        if compare:
+            query+=" and b in (select id from branches where deleted_at is null)"
+        else:
             query+=" and b=:branch"
         grouped={r["b"]:r for r in rows(query+" group by b",dict(today=today,branch=g.b))}
         context.update(labels=[v[0] for v in fields],money_cards=tab=="billing",
                        figures=[sum(r[f"n{i}"] or 0 for r in grouped.values()) for i in range(4)])
         if compare:
-            locations=rows("select id,name,state from branches order by id")
+            locations=rows("select id,name,state from branches where deleted_at is null order by id")
             context.update(branches=locations,comparison=[(b,[grouped[b["id"]][f"n{i}"] or 0 for i in range(4)] if b["id"] in grouped else [0]*4) for b in locations])
             return render_template("desk.html",roles=ROLE_NAMES,assignable=assignable(),**context)
     if (tab in ("overview", "inventory", "roasting") and not audit) or view == "create":
@@ -1282,8 +1313,8 @@ def dashboard():
                 (select count(*) from users where users.b=b.id and role in ('sales','operations') and active=1) staff,
                 (select count(*) from orders where orders.b=b.id and stage not in ('cancelled','closed','delivered')) pending,
                 (select count(*) from products where products.b=b.id and stock-held<=minimum) low_stock
-                from branches b order by b.state,b.name""", ())
-        read("users", """select id,name,role,active from users where b=? and role!='owner'
+                from branches b where b.deleted_at is null order by b.state,b.name""", ())
+        read("users", """select id,name,role,active from users where b=? and role!='owner' and deleted_at is null
              order by case when role='admin' then 0 else 1 end,active desc,name""")
         read("events", "select * from events where b=? order by id desc limit 100")
     if tab == "inventory":
@@ -1333,13 +1364,13 @@ def dashboard():
         context.update(scope=selected, since=since)
         if sales_home:
             read("trend", """select issued,sum(total-credited) amount from balances
-                 where issued between ? and ? and (? is null or b=?) group by issued order by issued""",
+                 where issued between ? and ? and (? is null or b=?) and b in (select id from branches where deleted_at is null) group by issued order by issued""",
                  (since,today,selected,selected))
         else:
             read("report", """select b.name location,p.name,p.unit,sum(l.qty) sold,
              sum((l.price*l.qty+500)/1000) gross,p.stock,p.held
              from lines l join orders o on o.id=l.ord join products p on l.product=p.id and p.b=o.b
-             join branches b on b.id=o.b
+             join branches b on b.id=o.b and b.deleted_at is null
              where (? is null or o.b=?) and o.stage in ('delivered','closed')
              and o.delivered>=? and o.delivered<? group by b.id,p.id order by gross desc""",
              (selected,selected,since,(date.today()+timedelta(days=1)).isoformat()))
@@ -1355,7 +1386,7 @@ def dashboard():
              sum(case when i.current_period and due_now>0 then due_now else 0 end) outstanding,
              sum(case when i.current_period and due_now<0 then -due_now else 0 end) refundable
              from branches b left join scoped i on i.b=b.id
-             where (? is null or b.id=?) group by b.id order by sales desc,b.id""",
+             where b.deleted_at is null and (? is null or b.id=?) group by b.id order by sales desc,b.id""",
              (since,(date.today()-timedelta(days=2*days-1)).isoformat(),today,
               selected,selected,selected,selected))
 
@@ -1376,7 +1407,7 @@ def dashboard():
                     bill=invoice if isinstance(invoice, dict) else {},
                 ))
     if tab == "reports":
-        if not context["summary"]:
+        if not context["summary"] and selected is not None:
             abort(404)
         context["totals"] = {key: sum(r[key] for r in context["summary"])
                              for key in ("sales","count","previous","credits","collected","outstanding","refundable")}

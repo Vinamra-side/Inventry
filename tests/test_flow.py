@@ -219,6 +219,49 @@ class Flow(unittest.TestCase):
             self.assertIn(value,printed)
         self.assertNotIn(b"99999",printed)
 
+    def test_hold_to_delete(self):
+        def remove(kind, target, status, held="yes"):
+            with self.c.session_transaction() as s:
+                csrf = s["csrf"]
+            r = self.c.post("/do/delete_"+kind, data=dict(id=target,scope=self.branch,
+                token=secrets.token_hex(16),csrf=csrf,held=held,tab="team"))
+            self.assertEqual(r.status_code,status)
+            return r
+        self.seed()
+        remove("id",1,403)
+        remove("id",4,404)
+        remove("franchise",2,403)
+        remove("id",2,302,"")
+        remove("franchise",1,302,"")
+        self.assertEqual(self.scalar("select count(*) from users where active=1"),4)
+        self.assertEqual(self.scalar("select count(*) from branches where deleted_at is null"),2)
+        self.login("ops")
+        remove("id",3,403)
+        ops=self.c
+        self.c=app.test_client()
+        self.login("owner")
+        self.post("account",name="manager",role="admin",password=self.password)
+        self.login("manager")
+        remove("franchise",1,403)
+        remove("id",1,403)
+        remove("id",2,302)
+        self.assertEqual(ops.get("/").location,"/login")
+        self.post("toggle",id=2,code=404)
+        self.assertEqual(self.scalar("select count(*) from users where deleted_at is not null"),1)
+        manager=self.c
+        self.c=app.test_client()
+        self.login("owner")
+        self.assertEqual(remove("franchise",1,302).location,"/?tab=team")
+        self.assertEqual(manager.get("/").location,"/login")
+        self.assertEqual(self.c.get("/?tab=team&location=1").status_code,404)
+        self.assertEqual(self.scalar("select count(*) from orders"),1)
+        self.assertEqual(self.scalar("select count(*) from users where active=1"),2)
+        self.assertNotIn(b"location=1",self.c.get("/?tab=team").data)
+        self.select_location(2)
+        remove("franchise",2,302)
+        self.assertEqual(self.c.get("/").status_code,200)
+        self.assertIn(b"Add franchise",self.c.get("/?tab=team").data)
+
     def test_direct_invoice(self):
         self.seed()
         self.assertEqual(self.c.get("/?tab=customers").location, "/?tab=billing")

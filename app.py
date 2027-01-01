@@ -303,8 +303,9 @@ def login():
             session.clear()
             session.permanent = True
             session.update(uid=u["id"], ver=u["version"])
+            setup = u["role"] == "admin" and not billing_confirmed(u["b"])
             g.db.commit()
-            return redirect("/")
+            return redirect("/billing-setup" if setup else "/")
         run("insert into attempts values(?,?)", (ip, now))
         g.db.commit()
         flash("Sign-in failed")
@@ -390,6 +391,50 @@ def save_invoice_defaults(branch_id):
     values["ifsc"] = values["ifsc"].upper()
     run("insert into print_settings(b,invoice,payload) values(?,0,?) on conflict(b,invoice) do update set payload=excluded.payload",
         (branch_id, json.dumps(values)))
+
+
+def billing_confirmed(branch_id):
+    return one("select 1 from events where b=? and action=? limit 1",
+               (branch_id, "Billing setup completed")) is not None
+
+
+@app.route("/billing-setup", methods=["GET", "POST"])
+def billing_setup():
+    if g.role != "admin":
+        abort(403)
+    if billing_confirmed(g.b):
+        return redirect("/")
+    if not settings_available():
+        abort(503, "Invoice storage unavailable. Please contact the owner.")
+    values = {**g.branch, **print_options({"id": 0})}
+    error = None
+    if request.method == "POST":
+        if request.form.get("scope") != str(g.b):
+            abort(409)
+        values.update(request.form)
+        try:
+            name, state, address = (field(k) for k in ("name", "state", "address"))
+            tax = field("taxid", True).upper()
+            require(not tax or re.fullmatch("[0-9A-Z]{15}", tax),
+                    "Enter a 15-character GSTIN or leave it blank if unregistered.")
+            require(request.form.get("invoice_defaults") == "1", "Reload the setup form.")
+            for key in ("holder", "bank", "branch"):
+                require(request.form.get(key, "").strip(), "Complete all bank details.")
+            require(re.fullmatch("[0-9A-Za-z-]+", field("account")),
+                    "Check the account number and remove spaces.")
+            require(re.fullmatch("[A-Z]{4}0[A-Z0-9]{6}", field("ifsc").upper()),
+                    "Enter an 11-character IFSC with zero as the fifth character.")
+            save_invoice_defaults(g.b)
+            run("update branches set name=?,state=?,address=?,taxid=? where id=?",
+                (name, state, address, tax, g.b))
+            event("Billing setup completed")
+            g.db.commit()
+            flash("Billing details saved. Edit them anytime in Team.")
+            return redirect("/")
+        except (ValueError, *DB_ERRORS) as exc:
+            g.db.rollback()
+            error = str(exc) if isinstance(exc, ValueError) else "Check that the business name is unique."
+    return render_template("billing_setup.html", values=values, error=error), 422 if error else 200
 
 
 @action("branch", "owner")

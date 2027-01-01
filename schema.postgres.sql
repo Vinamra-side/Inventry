@@ -33,3 +33,11 @@ CREATE TABLE IF NOT EXISTS order_terms(
     ord BIGINT PRIMARY KEY REFERENCES orders(id),
     due TEXT NOT NULL, discount BIGINT NOT NULL, taxrate BIGINT NOT NULL
 );
+
+-- Invoice zero stores franchise defaults. Positive IDs hold invoice snapshots.
+CREATE TABLE IF NOT EXISTS print_settings(
+    b BIGINT NOT NULL REFERENCES branches(id),
+    invoice BIGINT NOT NULL,
+    payload TEXT NOT NULL,
+    PRIMARY KEY(b, invoice)
+);

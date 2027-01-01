@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Franchise billing setup · Saiko</title>
+  <script src="/static/theme.js?v=saiko27"></script>
+  <link rel="stylesheet" href="/static/desk.css?v=saiko27">
+  <link rel="stylesheet" href="/static/billing-setup.css?v=1">
+</head>
+<body>
+<main class="billing-onboarding">
+  <form method="post" action="/logout" class="top">
+    <img src="/static/saiko-logo-clean.png" width="96" alt="Saiko">
+    <input type="hidden" name="csrf" value="{{csrf()}}">
+    <button type="submit">Sign out</button>
+  </form>
+  <small>Franchise setup · {{g.branch.name}}</small>
+  <h1>Set up billing</h1>
+  <p>Review the details that will appear on new invoices. You can edit them later in Team.</p>
+  {% if error %}<p role="alert">{{error}}</p>{% endif %}
+  {% macro entry(key, label, optional=false, wide=false) %}
+    <label class="{{'wide' if wide else ''}}">{{label}}{{' (optional)' if optional else ''}}
+      <input name="{{key}}" value="{{values.get(key) or ''}}" maxlength="{{15 if key=='taxid' else 11 if key=='ifsc' else 240}}"
+        {% if not optional %}required{% endif %} {% if key in ('ifsc','taxid') %}autocapitalize="characters" spellcheck="false"{% endif %}>
+    </label>
+  {% endmacro %}
+  <form method="post" action="/billing-setup" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{csrf()}}">
+    <input type="hidden" name="scope" value="{{g.b}}">
+    <input type="hidden" name="invoice_defaults" value="1">
+    <section>
+      <h2>Business details</h2>
+      {{entry('name','Business name')}}{{entry('legal','Registered name if different',true)}}
+      {{entry('address','Full billing address with PIN code',wide=true)}}
+      {{entry('state','State')}}{{entry('taxid','GSTIN if registered',true)}}
+      {{entry('licence','FSSAI licence',true,true)}}
+    </section>
+    <section>
+      <h2>Payment details</h2>
+      {{entry('holder','Account holder')}}{{entry('bank','Bank name')}}
+      {{entry('account','Account number')}}{{entry('ifsc','IFSC code')}}
+      {{entry('branch','Branch address',wide=true)}}
+      <label class="wide">Invoice terms and conditions (optional)
+        <textarea rows="3" maxlength="1400" name="terms">{{values.get('terms') or ''}}</textarea>
+      </label>
+    </section>
+    <button type="submit">Save and continue</button>
+  </form>
+</main>
+</body>
+</html>

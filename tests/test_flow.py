@@ -57,6 +57,7 @@ class Flow(unittest.TestCase):
         if user == 'owner':
             self.assertIn(b'Sales overview',res.data)
             self.select_location(1)
+        return res
 
     def select_location(self, branch):
         self.branch=branch
@@ -181,6 +182,42 @@ class Flow(unittest.TestCase):
         for path in ("/pdf/1", "/invoices/1/print", "/photo/1"):
             self.assertEqual(self.c.get(path).status_code, 404)
         self.post("entry", id=1, kind="payment", ref="no", amount=1, code=404)
+
+    def test_first_franchise_billing(self):
+        path = "/billing-setup"
+        for role in ("owner", "ops", "sales"):
+            self.login(role)
+            self.assertEqual(self.c.get(path).status_code, 403)
+        page = self.login("other")
+        self.assertEqual(page.request.path, path)
+        self.assertIn(b'2 Park', page.data)
+        self.assertIn(b'Account number', page.data)
+        with self.c.session_transaction() as s:
+            csrf = s["csrf"]
+        data = dict(csrf=csrf, scope=2, invoice_defaults="1", name="B", state="Goa",
+                    address="10 Lane", taxid="30ABCDE1234F1Z2", legal="B Coffee",
+                    holder="B Coffee", bank="Test bank", account="00123456",
+                    branch="Goa", ifsc="abcd0123456", terms="Pay on receipt")
+        for overrides, status in [({"csrf":""},400), ({"scope":1},409),
+                                  ({"taxid":"123"},422), ({"ifsc":"invalid"},422),
+                                  ({"name":"A"},422)]:
+            self.assertEqual(self.c.post(path, data={**data, **overrides}).status_code,status)
+        self.assertEqual(self.scalar("select count(*) from print_settings"),0)
+        self.assertEqual(self.c.post(path,data=data).location, "/")
+        self.assertEqual(self.scalar("select address from branches where id=1"),"1 Park")
+        self.assertEqual(self.scalar("select address from branches where id=2"),"10 Lane")
+        self.assertEqual(self.c.get(path).location, "/")
+        self.assertEqual(self.login("other").request.path, "/")
+        self.assertIn(b"00123456", self.c.get("/?tab=team").data)
+        self.seed()
+        self.post("direct_invoice",customer_name="Store",franchise=2,price="125",
+                  product=1,qty=1,discount=0,rate=5,due="2099-01-01")
+        self.post("profile",name="B",state="Goa",address="Changed",
+                  invoice_defaults="1",account="99999")
+        printed = self.c.get("/invoices/1/print").data
+        for value in (b"00123456",b"ABCD0123456",b"30ABCDE1234F1Z2",b"10 Lane"):
+            self.assertIn(value,printed)
+        self.assertNotIn(b"99999",printed)
 
     def test_direct_invoice(self):
         self.seed()

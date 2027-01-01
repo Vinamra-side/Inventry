@@ -315,6 +315,40 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.scalar("select count(*) from photos where batch=2"),1)
         self.assertEqual(self.scalar("select status from batches where id=1"),"roasting")
 
+    def test_discard_and_roast_bell(self):
+        self.seed()
+        self.login("ops")
+        self.post("start_roast", src=1, dest=2, ord=1, qty=3)
+        self.assertIn(b"Roast #1",self.c.get("/").data)
+        self.assertIn(b"Hold to discard roast",self.c.get("/?tab=roasting").data)
+        self.login("sales")
+        self.assertNotIn(b"Roast #1",self.c.get("/").data)
+        self.post("discard_roast",id=1,held="yes",code=403)
+        self.login("other")
+        self.post("discard_roast",id=1,held="yes",code=404)
+        self.login("ops")
+        self.post("discard_roast",id=1,fail=True)
+        self.assertEqual(self.scalar("select status from batches"),"roasting")
+        with self.c.session_transaction() as s:
+            csrf = s["csrf"]
+        result = self.c.post("/do/discard_roast",data=dict(csrf=csrf,token=secrets.token_hex(16),
+                         scope=1,held="yes",id=1),follow_redirects=True)
+        self.assertIn(b"Discarded by ops", result.data)
+        self.assertNotIn(b"Hold to discard roast",result.data)
+        self.assertNotIn(b"Roast #1",self.c.get("/").data)
+        self.assertEqual(self.scalar("select status from batches"),"discarded")
+        self.assertEqual(self.scalar("select output from batches"),0)
+        self.assertTrue(self.scalar("select finish>=start from batches"))
+        self.assertEqual(self.scalar("select stock from products where id=1"),7000)
+        self.assertEqual(self.scalar("select stock from products where id=2"),0)
+        self.assertEqual(self.scalar("select stage from orders"),"waiting")
+        self.post("discard_roast",id=1,held="yes",fail=True)
+        self.post("complete_roast",id=1,fail=True)
+        self.post("start_roast",src=1,dest=2,ord=1,qty=2)
+        self.post("complete_roast",id=2)
+        self.post("discard_roast",id=2,held="yes",fail=True)
+        self.assertIn(b"Roasts in review",self.c.get("/").data)
+
     def test_direct_invoice(self):
         self.seed()
         self.assertEqual(self.c.get("/?tab=customers").location, "/?tab=billing")

@@ -364,6 +364,9 @@ def action(name, roles):
                 if name == "direct_invoice" or (name == "order" and request.form.get("immediate") == "yes"):
                     flash(f"Invoice F{g.b}-INV-{result:06d} saved")
                     return redirect(f"/?tab=orders&view=invoices#i{result}")
+                if name == "discard_roast":
+                    flash(f"Batch #{result} discarded. No roasted stock was added.")
+                    return redirect(f"/?tab=roasting#batch-{result}")
                 flash(name.replace("_", " ").capitalize() + " saved")
                 if name in ("start_roast", "rework", "complete_roast", "photos"):
                     return redirect(f"/?tab=roasting#batch-{result}")
@@ -843,6 +846,21 @@ def roast_output(weight):
     return ((weight * 85 + 50 * step) // (100 * step)) * step
 
 
+@action("discard_roast", OPS)
+def discard_roast():
+    batch = local("batches", field("id"))
+    require(request.form.get("held") == "yes", "Hold for 2 seconds to discard")
+    require(batch["status"] == "roasting", "Batch is no longer roasting")
+    # The input was consumed at start. Never credit it back or create output.
+    note = "Discarded by " + g.u["name"]
+    if batch["reason"]:
+        note = batch["reason"] + " · " + note
+    run("""update batches set finish=?,output=0,status='discarded',reason=?
+           where id=? and b=? and status='roasting'""",
+        (int(time.time()), note, batch["id"], g.b))
+    return batch["id"]
+
+
 @action("complete_roast", OPS)
 def complete():
     batch = local("batches", field("id"))
@@ -1222,16 +1240,27 @@ def dashboard():
         alert_location=request.args.get("scope")
     context["notices"]=rows(f"""
         with alerts as (
-            select b, count(*) low, 0 late from products
+            select b, count(*) low, 0 late, 0 running, 0 review, 0 rework, 0 started, 0 batchid from products
             where stock-held<=minimum and (:loc is null or b=:loc) group by b
             union all
-            select b, 0 low, count(*) late from balances
+            select b, 0, count(*), 0, 0, 0, 0, 0 from balances
             where :sales and due<:today and due_now>0 and (:loc is null or b=:loc) group by b
+            union all
+            select b, 0, 0,
+                sum(case when status='roasting' then 1 else 0 end),
+                sum(case when status='review' then 1 else 0 end),
+                sum(case when status='rework' then 1 else 0 end),
+                max(case when status='roasting' then start else 0 end),
+                max(case when status='roasting' then id else 0 end)
+            from batches where :ops and (:loc is null or b=:loc)
+              and status in ('roasting','review','rework') group by b
         )
-        select branches.id, branches.name, sum(low) low, sum(late) late
+        select branches.id, branches.name, sum(low) low, sum(late) late,
+               sum(running) running, sum(review) review, sum(rework) rework,
+               max(started) started, max(batchid) batchid
         from alerts join branches on branches.id=alerts.b and branches.id not in ({REMOVED_BRANCHES})
         group by branches.id order by branches.name
-    """,dict(loc=alert_location,sales=g.sales,today=today))
+    """,dict(loc=alert_location,sales=g.sales,ops=g.ops,today=today))
     if tab == "account":
         return render_template("desk.html",roles=ROLE_NAMES,compare=g.b is None,**context)
     key = view or ("movements" if audit else tab)

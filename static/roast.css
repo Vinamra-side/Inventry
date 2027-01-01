@@ -18,3 +18,7 @@
  #workspace .bean-camera{grid-template-columns:1fr}
  #workspace .live-roast .batch button{width:100%}
 }
+#workspace #roast-alert-settings{margin:0 0 24px}
+#workspace #roast-alert-settings button{justify-self:start}
+#workspace .live-roast .remove-control button{width:100%}
+#workspace #roast-history{scroll-margin-top:88px}

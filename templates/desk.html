@@ -47,7 +47,7 @@
 {% set deliveries=tab=='orders' and request.args.view=='deliveries' %}
 {% set audit=tab=='inventory' and request.args.view=='history' %}
 {% set alerts = dict(low=notices|sum(attribute='low'),late=notices|sum(attribute='late')) %}
-{% set total_alerts=alerts.low+alerts.late %}
+{% set total_alerts=alerts.low+alerts.late+notices|sum(attribute="running")+notices|sum(attribute="review")+notices|sum(attribute="rework") %}
 {% set logo %}<a href="/?tab=overview" aria-label="Saiko home"><img alt="Saiko" src="/static/saiko-logo-clean.png"></a>{% endset %}
 <a class="skip" href="#workspace">Skip to content</a>
 <aside id="sidebar" aria-label="Workspace navigation">
@@ -81,6 +81,9 @@
     {% for n in notices %}
     {% set loc='&location=' ~ n.id if g.role=='owner' else '' %}
     <section><small>{{n.name}}</small>
+    {% if n.running %}<a href="/?tab=roasting{{loc}}#batch-{{n.batchid}}">{% if n.running==1 %}Roast #{{n.batchid}} <strong role="timer" data-start="{{n.started}}" data-end=""></strong>{% else %}Active roasts <strong>{{n.running}}</strong>{% endif %}</a>{% endif %}
+    {% if n.review %}<a href="/?tab=roasting{{loc}}#roast-history">Roasts in review <strong>{{n.review}}</strong></a>{% endif %}
+    {% if n.rework %}<a href="/?tab=roasting{{loc}}#roast-history">Roasts for rework <strong>{{n.rework}}</strong></a>{% endif %}
     {% if n.low %}<a href="/?tab=inventory&stock=low{{loc}}#catalog">Low stock <strong>{{n.low}}</strong></a>{% endif %}
     {% if n.late %}<a href="/?tab=orders&view=payments&status=overdue{{loc}}">Overdue invoices <strong>{{n.late}}</strong></a>{% endif %}</section>
     {% else %}<p>No active alerts.</p>{% endfor %}
@@ -126,9 +129,13 @@
 <div class="panel-head"><div><small>{{category}}</small><h2>{{title}}</h2></div>{% if key %}<i>{{icon(key)}}</i>{% endif %}</div>
 {% endmacro %}
 {% macro empty(key,title) %}<div class="empty"><i>{{icon(key)}}</i><strong>{{title}}</strong></div>{% endmacro %}
-{% macro roast_card(r) %}<section class="batch" id="batch-{{r.id}}" data-batch="{{r.id}}"><div class="panel-head"><small>Batch {{r.id}} · {{r.staff}} · {{'Order #' ~ r.ord if r.ord else 'Stock'}}</small><mark class="{{'ok' if r.status=='approved' else 'out' if r.status=='rejected' else 'low'}}">{{r.status}}</mark></div><h2>{{r.raw}} → {{r.name}}</h2><strong class="timer" aria-label="Roasting time" role="timer" data-start="{{r.start}}" data-end="{{r.finish or ''}}"></strong>Input {{r.input|qty}} {{r.unit}} {% if r.finish %} · Output {{r.output|qty}} {{r.unit}} · Yield {{(100*r.output/r.input)|round(1)}}%{% endif %}<p>{{r.reason or ''}}</p>
+{% macro roast_card(r) %}<section class="batch" id="batch-{{r.id}}" data-batch="{{r.id}}"><div class="panel-head"><small>Batch {{r.id}} · {{r.staff}} · {{'Order #' ~ r.ord if r.ord else 'Stock'}}</small><mark class="{{'ok' if r.status=='approved' else 'out' if r.status in ('rejected','discarded') else 'low'}}">{{r.status}}</mark></div><h2>{{r.raw}} → {{r.name}}</h2><strong class="timer" aria-label="Roasting time" role="timer" data-start="{{r.start}}" data-end="{{r.finish or ''}}"></strong>Input {{r.input|qty}} {{r.unit}} {% if r.finish %} · Output {{r.output|qty}} {{r.unit}} · Yield {{(100*r.output/r.input)|round(1)}}%{% endif %}<p>{{r.reason or ''}}</p>
 {% for p in photos if p.batch==r.id %}<a href="/photo/{{p.id}}" target="_blank"><img width="100" src="/photo/{{p.id}}" alt="Roasted beans"></a>{% endfor %}
 {% if r.status=='roasting' %}{% call form('complete_roast',r.id) %}<div><small>Calculated output</small><br><strong>{{r.input|roast_output|qty}} {{r.unit}}</strong><div class="meta">85% yield · 15% roasting loss</div></div><button>Complete roasting</button>{% endcall %}
+<div class="remove-control">
+<p class="meta" id="discard-{{r.id}}">Hold for 2 seconds to discard this batch. The input stays deducted and no roasted stock is added.</p>
+{% call form('discard_roast',r.id) %}<button class="hold-delete" type="button" aria-describedby="discard-{{r.id}}" aria-label="Hold to discard roast, batch {{r.id}}">Hold to discard roast</button>{% endcall %}
+</div>
 {% elif r.status=='review' %}{% call form('photos',r.id,true) %}<div class="bean-camera">
   <label class="capture-button">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6h4l2-3h6l2 3h4v14H3Z"/><circle cx="12" cy="13" r="4"/></svg>
@@ -141,8 +148,8 @@
 {% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
 {% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% endmacro %}
 {% if tab=='roasting' and not compare %}
-<link rel="stylesheet" href="/static/roast.css?v=1">
-<script defer src="/static/roast.js?v=1"></script>
+<link rel="stylesheet" href="/static/roast.css?v=2">
+<script defer src="/static/roast.js?v=2"></script>
 {% endif %}
 <main data-location="{{g.b if g.role=='owner' and g.b else ''}}" id="workspace" tabindex="-1" class="{{tab}}">
 {% if tab=='account' %}
@@ -182,11 +189,15 @@
 {% if tab=='roasting' and not compare %}
 <section class="active-roasts" data-server-now="{{roast_now}}" aria-label="Active roasting">
 {% for r in batches if r.status=='roasting' %}
-<article class="live-roast">{{roast_card(r)}}
+<article class="live-roast" data-own="{{1 if r.operator==g.u.id else 0}}">{{roast_card(r)}}
 <div class="roast-notification"><button type="button" class="secondary" hidden>Show start time in notifications</button><span class="meta" role="status"></span></div>
 </article>
 {% endfor %}
 </section>
+<div id="roast-alert-settings" class="roast-notification" data-key="{{g.u.id}}-{{g.b}}">
+<button type="button" hidden>Enable roast notifications</button>
+<span class="meta" role="status"></span>
+</div>
 {% endif %}
 {% if view and view not in ('create','deliveries') %}
 <link rel="stylesheet" href="/static/glide.css?v=saiko27">
@@ -335,7 +346,7 @@
 {% if not moves %}{{empty('inventory','No stock movements yet')}}{% endif %}</article>
 {% elif tab=='roasting' %}
 <section class="split"><article class="stack">{{heading('Roasting','New batch','roasting')}}{{roast_form()}}</article>
-<article class="list">{{heading('Production','Roasting history')}}
+<article id="roast-history" class="list">{{heading('Production','Roasting history')}}
 {% for r in batches if r.status!='roasting' %}{{roast_card(r)}}{% else %}{{empty('roasting','No completed batches yet')}}{% endfor %}</article></section>
 {% elif tab=='billing' %}
 {% set amounts=namespace(open=0,late=0,count=0) %}

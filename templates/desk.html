@@ -48,7 +48,7 @@
 {% set audit=tab=='inventory' and request.args.view=='history' %}
 {% set alerts = dict(low=notices|sum(attribute='low'),late=notices|sum(attribute='late')) %}
 {% set total_alerts=alerts.low+alerts.late %}
-{% set logo %}<a href="/" aria-label="Saiko home"><img alt="Saiko" src="/static/saiko-logo-clean.png"></a>{% endset %}
+{% set logo %}<a href="/?tab=overview" aria-label="Saiko home"><img alt="Saiko" src="/static/saiko-logo-clean.png"></a>{% endset %}
 <a class="skip" href="#workspace">Skip to content</a>
 <aside id="sidebar" aria-label="Workspace navigation">
   <div class="brand">{{logo}}<button class="square mobile" id="dismiss" aria-label="Close navigation">{{icon('close')}}</button></div>
@@ -136,7 +136,7 @@
 {% call form('change_password') %}
 <label>Current password<input type="password" name="current" autocomplete="current-password" required></label>
 <label>New password<input type="password" name="password" minlength="12" maxlength="240" autocomplete="new-password" placeholder="At least 12 characters" required></label>
-<button>Save and sign out other sessions</button>{% endcall %}<a href="/">Back to home</a>
+<button>Save and sign out other sessions</button>{% endcall %}<a href="/?tab=overview">Back to home</a>
 </article>
 {% else %}
 {% set intro={'overview':'Manage stock, orders, and deliveries from one place.', 'orders':'Track each order from stock reservation to delivery.', 'inventory':'Review available quantities and stock movements.', 'billing':'Create an invoice or bill an existing packed order.', 'team':'Manage your franchise details and staff access.', 'reports':'Review billed sales and demand by item.', 'roasting':'Track batch times, yields and quality checks.'} %}
@@ -433,4 +433,4 @@
 {% else %}<p>No accounts at this location yet. Add a franchise admin to manage employees.</p>{% endif %}
 </article></section>
 <details><summary>Recent activity</summary>{% for e in events %}<p>{{e.created}} · {{e.actor}} · {{e.action}}</p>{% endfor %}</details>
-{% endif %}{% endif %}</main><script defer src="/static/workspace.js?v=saiko27"></script></body></html>
+{% endif %}{% endif %}</main><script defer src="/static/workspace.js?v=clean1"></script></body></html>

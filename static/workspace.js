@@ -13,13 +13,41 @@
  document.addEventListener('click',e=>route(e.composedPath().find(n=>n instanceof HTMLAnchorElement)),true)
  for(const bar of main.querySelectorAll('[data-height]'))bar.style.height=bar.dataset.height+'%'
  for(const bar of document.querySelectorAll('.trend span'))for(const ev of ['pointerenter','focus','click'])bar.addEventListener(ev,()=>document.getElementById('readout').textContent=bar.getAttribute('aria-label'));
- function jumpToSection(){
-   const el=document.getElementById(location.hash.slice(1))
-   if(el?.tagName==='DETAILS')el.open=true
-   if(el)el.closest('details')?.setAttribute('open','')
+ // Keep each view on its own browser history entry without exposing filters
+ // or a franchise ID in the address bar. Flask still authorizes every request.
+ const saved = history.state?.saikoView
+ if (performance.getEntriesByType('navigation')[0]?.type !== 'navigate' && !location.search && !location.hash && typeof saved === 'string' && saved.startsWith('/?')) {
+   // Reload or history traversal without a cached document rendered the home page.
+   location.replace(saved)
+   return
  }
- window.addEventListener('hashchange',jumpToSection)
- jumpToSection()
+ const view = location.search
+ function jumpToSection(hash) {
+   if(!hash) return
+   let id
+   try { id=decodeURIComponent(hash.slice(1)) } catch { return }
+   const el=document.getElementById(id)
+   if(!el) return
+   for(let node=el;node;node=node.parentElement){
+     if(node.tagName==='DETAILS') node.open=true
+   }
+   el.focus({preventScroll:true})
+   el.scrollIntoView({block:'start'})
+ }
+ function clean(hash) {
+   history.replaceState({...history.state,saikoView:'/'+view+hash},'', '/')
+   jumpToSection(hash)
+ }
+ if(view || location.hash) clean(location.hash)
+ // Same-page controls such as Manage team should never append a fragment.
+ document.addEventListener('click',event=>{
+   if(event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+   const link=event.target.closest('a[href^="#"]')
+   if(!link || link.target || link.hasAttribute('download')) return
+   event.preventDefault()
+   clean(link.hash)
+ })
+ window.addEventListener('hashchange',()=>{if(location.hash) clean(location.hash)})
  const root=document.getElementById("analytics")
  if(root){
   const shadow=root.attachShadow({mode:'open'})

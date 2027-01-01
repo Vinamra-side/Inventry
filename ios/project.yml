@@ -1,0 +1,52 @@
+name: Saiko
+options:
+  deploymentTarget:
+    iOS: "16.2"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    CURRENT_PROJECT_VERSION: 1
+    MARKETING_VERSION: "1.0"
+    CODE_SIGN_STYLE: Automatic
+    SAIKO_ID: in.saiko.inventory.timer
+targets:
+  Saiko:
+    type: application
+    platform: iOS
+    sources:
+      - path: App/Saiko.swift
+      - path: App/Snapshot.js
+        buildPhase: resources
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SAIKO_ID)
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Saiko Timer
+        NSSupportsLiveActivities: true
+        UILaunchScreen: {}
+        NSCameraUsageDescription: Photograph roasted coffee for verification.
+        NSPhotoLibraryUsageDescription: Choose photos for roast verification.
+    dependencies:
+      - target: RoastWidget
+        embed: true
+  RoastWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Widget
+      - Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(SAIKO_ID).widget
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Saiko Roast
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension

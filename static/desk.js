@@ -49,7 +49,7 @@ for(const btn of all('[data-share]'))btn.onclick=async()=>{
   const files=[new File([await response.blob()],'Invoice-'+btn.dataset.share+'.pdf',{type:'application/pdf'})];
   if(navigator.canShare?.({files})){await navigator.share({files});return}
  }catch(e){if(e.name==='AbortError')return}
- location.href=url;
+ location.assign(url);
 };
 for(const out of all('[data-net]')){
  const form=out.form;
@@ -66,7 +66,7 @@ function setDrawer(open) {
  drawer.classList.toggle('open',open);
  menu.setAttribute('aria-expanded', String(open));
  scrim.hidden=!open;
- for(const part of all('header,main'))part.inert=open;
+ for(const part of all('body>header,main'))part.inert=open;
  document.querySelector('.skip').inert=open;
  if(open) document.getElementById('dismiss').focus();
  else if(small.matches)menu.focus();
@@ -75,12 +75,21 @@ menu.onclick=()=>setDrawer(true);
 scrim.onclick=document.getElementById('dismiss').onclick=()=>setDrawer(false);
 small.addEventListener('change',()=>setDrawer(false));
 const root=document.documentElement;
-mode.setAttribute('aria-pressed',String(root.dataset.theme==='dark'));
+function applyMode(theme) {
+ root.dataset.theme=theme;
+ document.body.dataset.theme=theme;
+ const label=theme==='dark'?'Switch to light mode':'Switch to dark mode';
+ mode.title=label;
+ mode.setAttribute('aria-label',label);
+}
+applyMode(root.dataset.theme==='dark'?'dark':'light');
 mode.onclick=()=>{
- root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
- mode.setAttribute('aria-pressed',String(root.dataset.theme==='dark'));
+ applyMode(root.dataset.theme==='dark'?'light':'dark');
  try{localStorage.setItem('saiko-theme',root.dataset.theme)}catch{}
 };
+window.addEventListener('storage',e=>{
+ if(e.key==='saiko-theme' && ['light','dark'].includes(e.newValue))applyMode(e.newValue)
+});
 document.addEventListener('click',e=>{
  for(const panel of all('.popover[open]'))if(!panel.contains(e.target))panel.open=false;
 });
@@ -341,9 +350,4 @@ if (catalog) {
  };
  filterStock();
 }
-function showSecurity(){
- const panel=document.getElementById('security');
- if(panel && location.hash==='#security') panel.open=true;
-}
-window.addEventListener('hashchange',showSecurity);
-showSecurity();
+

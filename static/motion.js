@@ -1,65 +1,79 @@
 (() => {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 
-  // Move one background immediately, then resume only the remaining motion
-  // if a fast server response replaces this document mid-transition.
-  for (const group of document.querySelectorAll('.periods')) {
-    const tabs = Array.from(group.querySelectorAll('a'));
-    const current = group.querySelector('a[aria-current]');
-    if (!current || !current.animate) continue;
-    const key = 'saiko-pill-' + group.className;
-    const duration = 290;
-    const pill = document.createElement('span');
-    pill.className = 'tab-glide';
-    pill.setAttribute('aria-hidden','true');
-    let animation, timeout;
-    function reset() {
-      clearTimeout(timeout);
-      animation?.cancel();
-      pill.remove();
-      group.classList.remove('moving');
-      for (const tab of tabs) tab.classList.remove('gliding');
-    }
-    function glide(source, target, elapsed) {
-      const from = source.getBoundingClientRect();
-      const to = target.getBoundingClientRect();
-      reset();
-      if (!to.width || !to.height || reduced.matches || elapsed >= duration) return;
-      group.classList.add('moving');
-      target.classList.add('gliding');
-      target.append(pill);
-      animation = pill.animate([
-        {transform:'translate('+(from.x-to.x)+'px,'+(from.y-to.y)+'px) scale('+
-          from.width/to.width+','+from.height/to.height+')'},
-        {transform:'none'}
-      ],{duration,delay:-elapsed,easing:'cubic-bezier(.2,.75,.25,1)'});
-      if (target === current) animation.onfinish = reset;
-      else timeout = setTimeout(reset,8000);
-    }
-    let previous;
-    try {
-      previous = JSON.parse(sessionStorage.getItem(key));
-      sessionStorage.removeItem(key);
-    } catch {}
-    if (previous?.destination === location.search && tabs[previous.index]) {
-      glide(tabs[previous.index], current, Math.max(0,Date.now()-previous.time));
-    }
-    group.addEventListener('click', event => {
-      const target = event.target.closest('a');
-      if (!target || event.defaultPrevented || event.button ||
-          event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      if (target === current || reduced.matches) { reset(); return; }
-      const time = Date.now();
-      glide(pill.isConnected ? pill : current, target, 0);
-      try {
-        sessionStorage.setItem(key,JSON.stringify({
-          index:tabs.indexOf(current), destination:target.search, time
-        }));
-      } catch {}
-    });
-    window.addEventListener('pageshow',event => { if (event.persisted) reset(); });
-  }
 
+  let previous; try {previous=JSON.parse(sessionStorage.getItem("saiko-glide"));sessionStorage.removeItem("saiko-glide")}catch{}
+  
+  for(const group of document.querySelectorAll('.periods, .franchise-picker, nav.locations')){
+    const tabs=Array.from(group.querySelectorAll(':scope > a'));
+    const selected=tabs.find(t=>t.hasAttribute('aria-current'));
+    if(!selected || tabs.length<2)continue;
+    const signature=group.className+'|'+tabs.map(t=>t.textContent.trim()).join('|');
+    const pending=previous?.signature===signature && previous.to===tabs.indexOf(selected) ? previous:null;
+    const pill=document.createElement('span');
+    pill.className='saiko-indicator';
+    pill.setAttribute('aria-hidden','true');
+    group.prepend(pill);
+    group.classList.add('saiko-track');
+    if(group.matches('.periods')){
+      group.setAttribute('role','navigation');
+      group.setAttribute('aria-label',selected.search.includes('status=')?'Payment status':'Reporting period');
+    }
+    const duration=380, clock=()=>Date.now();
+    let active=selected,animation,initialized=false;
+    const rect=tab=>({transform:'translate3d('+tab.offsetLeft+'px,'+tab.offsetTop+'px,0)',width:tab.offsetWidth+'px',height:tab.offsetHeight+'px'});
+    function place(from,start){
+      if(!active.offsetWidth)return;
+      const box=rect(active);
+      Object.assign(pill.style,box);
+      const elapsed=clock()-start;
+      if(from&&elapsed<duration&&!reduced.matches&&pill.animate){
+        animation?.cancel();
+        animation=pill.animate([rect(from),box],{duration,delay:-Math.max(0,elapsed),easing:'cubic-bezier(.32,.72,0,1)'});
+      }
+      const x=active.offsetLeft;
+      if(x<group.scrollLeft||x+active.offsetWidth>group.scrollLeft+group.clientWidth){
+        group.scrollTo({left:x+(active.offsetWidth-group.clientWidth)/2,behavior:'auto'});
+      }
+    }
+    function align(){
+      if(!active.offsetWidth)return;
+      if(!initialized && pending){
+        group.scrollLeft=pending.scroll;
+        place(tabs[pending.from],pending.start);
+        if(pending.focus)selected.focus({preventScroll:true});
+      }else place();
+      initialized=true;
+    }
+    selected.classList.add('pill-current');
+    align();
+    const observer=new ResizeObserver(align);
+    [group,...tabs].forEach(t=>observer.observe(t));
+    document.fonts?.ready.then(align);
+    group.addEventListener('click',event=>{
+      const target=event.target.closest('a');
+      if(!tabs.includes(target)||event.defaultPrevented||event.button||event.metaKey||event.ctrlKey||event.altKey||event.shiftKey)return;
+      if(active!==selected || target===selected){
+        event.preventDefault();event.stopPropagation();return;
+      }
+      
+      const start=clock();
+      active=target;
+      selected.classList.remove('pill-current');
+      target.classList.add('pill-current');
+      place(selected,start);
+      try{sessionStorage.setItem("saiko-glide",JSON.stringify({signature,from:tabs.indexOf(selected),to:tabs.indexOf(target),start,scroll:group.scrollLeft,focus:event.detail===0}))}catch{}
+      window.restoreGlide=()=>{animation?.cancel();target.classList.remove("pill-current");selected.classList.add("pill-current");active=selected;align()};
+    });
+    group.addEventListener('keydown',e=>{
+      const i=tabs.indexOf(e.target);
+      if(i<0)return;
+      const j={ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length,Home:0,End:tabs.length-1}[e.key];
+      if(j!==undefined){e.preventDefault();tabs[j].focus()}
+      if(e.key===' '){e.preventDefault();tabs[i].click()}
+    });
+    window.addEventListener('pagehide',()=>observer.disconnect(),{once:true});
+  }
   for (const menu of document.querySelectorAll('header .popover')) {
     menu.addEventListener('toggle', () => {
       const panel = menu.querySelector('div');

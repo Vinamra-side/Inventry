@@ -58,8 +58,10 @@ class Store:
             # Match SQLite's single writer invariant, including reservations.
             cur.execute("SELECT pg_advisory_xact_lock(742109501)")
             return cur
-        if re.match(r'\s*insert into (?!attempts\b|requests\b|order_terms\b)', sql, re.I):
+        if re.match(r'\s*insert into (?!attempts\b|requests\b|order_terms\b|print_settings\b)', sql, re.I):
             sql += " RETURNING id"
+        if isinstance(args,dict):
+            sql = re.sub(r"(?<!:):([a-z]+)",r"%(\1)s",sql)
         cur.execute(sql.replace('?', '%s'), args)
         return cur
 

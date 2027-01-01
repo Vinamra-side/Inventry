@@ -72,6 +72,7 @@ def init():
 
     db = connect()
     db.executescript((ROOT / "schema.sql").read_text())
+    db.commit()
     db.close()
 
 
@@ -183,7 +184,7 @@ def initialize_hosted():
         ).lastrowid
         run(
             "insert into users(b,name,pass,role) values(?,?,?,'owner')",
-            (branch, name, generate_password_hash(password)),
+            (None, name, generate_password_hash(password)),
         )
     return True
 
@@ -218,22 +219,43 @@ def guard():
         run("begin immediate")
     if request.endpoint == "login":
         return
+    session.pop("branch",None)
+    location = session.get("operating_location")
+    if request.endpoint == "dashboard":
+        raw = request.args.get("location")
+        if raw and not re.fullmatch("[1-9][0-9]{0,17}",raw):
+            abort(400)
+        location = int(raw) if raw else None
+        if request.args.get("scope") == "all" or request.args.get("tab","overview") in ("reports","overview") and request.args.get("view")!="work":
+            location = None
     account = one(
         """select u.id as uid,u.name as username,u.role,
                   b.id,b.name,b.state,b.address,b.taxid
            from users u left join branches b
            on b.id=case when u.role='owner' then ? else u.b end
            where u.id=? and u.active=1 and u.version=?""",
-        (session.get("branch"), session.get("uid"), session.get("ver")),
+        (location, session.get("uid"), session.get("ver")),
     )
     if not account:
         return redirect("/login")
-    if account["id"] is None:
+    if account["role"]=="owner":
+        if location and account["id"] is None:
+            abort(404)
+        if request.endpoint=="dashboard":
+            if location:
+                session["operating_location"]=location
+            else:
+                session.pop("operating_location",None)
+        if not location and request.endpoint not in ("dashboard","logout","do_account","do_change_password","do_branch"):
+            abort(403)
+    elif account["id"] is None or (request.args.get("location") and request.args["location"] != str(account["id"])):
         abort(403)
     g.role = account["role"]
     g.u = dict(id=account["uid"], name=account["username"], role=g.role)
     g.b = account["id"]
     g.branch = {k: account[k] for k in ("id", "name", "state", "address", "taxid")}
+    if g.b is None:
+        g.branch.update(name="All franchises",state="")
     g.manage = g.role in ("owner", "admin")
     g.sales = g.manage or g.role == "sales"
     g.ops = g.manage or g.role == "operations"
@@ -247,6 +269,10 @@ def close(error):
 
 @app.after_request
 def headers(r):
+    if (request.method=="POST" and g.get("role")=="owner" and g.get("b")
+        and r.location and r.location.startswith("/?tab=")):
+        path,sep,fragment=r.location.partition("#")
+        r.location=path+"&location="+str(g.b)+sep+fragment
     r.headers.update(
         {
             "Cache-Control": (
@@ -276,7 +302,7 @@ def login():
         if u and check_password_hash(u["pass"], request.form.get("password", "")):
             session.clear()
             session.permanent = True
-            session.update(uid=u["id"], ver=u["version"], branch=u["b"])
+            session.update(uid=u["id"], ver=u["version"])
             g.db.commit()
             return redirect("/")
         run("insert into attempts values(?,?)", (ip, now))
@@ -301,7 +327,7 @@ def action(name, roles):
             if g.role not in roles.split():
                 abort(403)
             try:
-                if request.form.get("scope", str(g.b)) != str(g.b):
+                if request.form.get("scope") != str(g.b):
                     abort(409, "Franchise changed. Reload this page before continuing.")
                 token = field("token")
                 require(bool(re.fullmatch("[0-9a-f]{32}", token)), "Refresh the form")
@@ -309,9 +335,7 @@ def action(name, roles):
                 result = fn()
                 event(name + " " + str(result or ""))
                 g.db.commit()
-                if name == "switch":
-                    session["branch"] = result
-                elif name == "change_password":
+                if name == "change_password":
                     session["ver"] += 1
                 if name == "direct_invoice" or (name == "order" and request.form.get("immediate") == "yes"):
                     flash(f"Invoice F{g.b}-INV-{result:06d} saved")
@@ -343,24 +367,44 @@ OPS = ADMIN + " operations"
 SALES = ADMIN + " sales"
 
 
+def settings_available():
+    if not PG_URL:
+        return True
+    if "has_invoice_settings" not in g:
+        g.has_invoice_settings = one("select to_regclass('saiko_v1.print_settings') is not null")[0]
+    return g.has_invoice_settings
+
+
+app.jinja_env.globals["settings_available"] = settings_available
+
+
+def save_invoice_defaults(branch_id):
+    from invoice_view import fields
+    if "invoice_defaults" not in request.form:
+        return
+    require(settings_available(), "Invoice settings are unavailable")
+    values = {key: request.form.get(key, "").strip() for key in fields}
+    for key, value in values.items():
+        limit = 1400 if key == "terms" else 300
+        require(len(value) <= limit and "\x00" not in value, "Check " + fields[key])
+    values["ifsc"] = values["ifsc"].upper()
+    run("insert into print_settings(b,invoice,payload) values(?,0,?) on conflict(b,invoice) do update set payload=excluded.payload",
+        (branch_id, json.dumps(values)))
+
+
 @action("branch", "owner")
 def create_branch():
-    return run(
+    branch_id = run(
         "insert into branches(name,state,address,taxid) values(?,?,?,?)",
         (field("name"), field("state"), field("address"), field("taxid", True)),
     ).lastrowid
-
-
-@action("switch", "owner")
-def switch():
-    return (
-        one("select id from branches where id=?", (field("id"),)) or abort(404)
-    )[0]
-
+    save_invoice_defaults(branch_id)
+    return branch_id
 
 
 @action("profile", ADMIN)
 def profile():
+    save_invoice_defaults(g.b)
     run(
         "update branches set name=?,state=?,address=?,taxid=? where id=?",
         (field("name"), field("state"), field("address"), field("taxid", True), g.b),
@@ -395,6 +439,8 @@ def new_password():
 @action("account", ADMIN)
 def account():
     role = field("role")
+    if (role=="owner") != (g.b is None):
+        abort(403)
     if role not in assignable() and not (g.role == "owner" and role == "owner"):
         abort(403)
     name = field("name")
@@ -700,12 +746,19 @@ def start():
     return bid
 
 
+@app.template_filter("roast_output")
+def roast_output(weight):
+    # Inventory uses thousandths. Round half up to hundredths as in the
+    # original conversion, retaining precision for three-decimal inputs.
+    step = 1 if weight % 10 else 10
+    return ((weight * 85 + 50 * step) // (100 * step)) * step
+
+
 @action("complete_roast", OPS)
 def complete():
     batch = local("batches", field("id"))
     require(batch["status"] == "roasting", "Batch not active")
-    n = qty()
-    require(n <= batch["input"], "Output exceeds input")
+    n = roast_output(batch["input"])
     run(
         "update batches set finish=?,output=?,status='review' where id=?",
         (int(time.time()), n, batch["id"]),
@@ -943,6 +996,8 @@ def issue_invoice(o):
             snapshot,
         ),
     ).lastrowid
+    if settings_available():
+        run("insert into print_settings(b,invoice,payload) select b,?,payload from print_settings where b=? and invoice=0",(iid,g.b))
     # Direct invoices still require operations to confirm packing before dispatch.
     if o["stage"] == "packed":
         run("update orders set stage='invoiced' where id=?", (o["id"],))
@@ -970,14 +1025,33 @@ def entry():
     return eid
 
 
-@app.get("/invoices/<int:id>/print")
-def print_invoice(id):
-    if not g.sales:
-        abort(403)
-    inv = local("invoices", id)
-    return render_template("print_invoice.html", inv=inv, data=json.loads(inv["details"]),
-                           number=f"F{g.b}-INV-{id:06d}")
+def print_options(inv):
+    if not settings_available():
+        return {}
+    row=one("select payload from print_settings where b=? and invoice=?",(g.b,inv['id']))
+    return json.loads(row['payload']) if row else {}
 
+@app.route("/invoices/<int:id>/print", methods=['GET','POST'])
+def print_invoice(id):
+    from invoice_view import fields,specific,view,terms
+    if not g.sales: abort(403)
+    inv=local("balances",id)
+    opts=print_options(inv)
+    extra=dict(specific)
+    data=json.loads(inv['details'])
+    if data['buyer'].get('taxid'): extra.pop('gst')
+    for i,line in enumerate(data['items']): extra['hsn'+str(i)]='HSN · '+line['name']
+    if request.method=='POST':
+        if not g.manage or not settings_available(): abort(403)
+        opts={k:request.form.get(k,'').strip() for k in [*fields,*extra,'tax']}
+        if opts['tax'] not in ('Tax','IGST','CGST + SGST','CGST + UTGST') or any(len(v)>(1400 if k=='terms' else 300) for k,v in opts.items()): abort(400)
+        def save(key,payload):
+            run("insert into print_settings(b,invoice,payload) values(?,?,?) on conflict(b,invoice) do update set payload=excluded.payload",(g.b,key,json.dumps(payload)))
+        save(id,opts)
+        if request.form.get('reuse'): save(0,{k:opts[k] for k in fields})
+        g.db.commit()
+        return redirect(f'/invoices/{id}/print')
+    return render_template('print_invoice.html',inv=inv,v=view(inv,opts),opts=opts,fields=fields,extra=extra,terms=terms)
 
 @app.get("/pdf/<int:id>")
 @app.get("/pdf/<int:id>/<int:entry_id>")
@@ -991,7 +1065,7 @@ def pdf(id, entry_id=None):
     if e and e["invoice"] != id:
         abort(404)
     return send_file(
-        document(inv, e),
+        document(inv, e, print_options(inv) if not e else {}),
         mimetype="application/pdf",
         download_name=f"Saiko-{g.b}-{id}-{entry_id or 'invoice'}.pdf",
     )
@@ -1012,7 +1086,7 @@ def archive_file(id):
 
 TABS = {
     s: s
-    for s in "overview orders inventory roasting billing reports team".split()
+    for s in "overview orders inventory roasting billing reports team account".split()
 }
 
 
@@ -1021,6 +1095,9 @@ def dashboard():
     if request.args.get("tab") == "customers":
         return redirect("/?tab=billing")
     tab = TABS.get(request.args.get("tab"), "overview")
+    sales_home = g.role == 'owner' and tab == 'overview' and request.args.get('view') != 'work'
+    if sales_home:
+        tab = 'reports'
     view = ""
     if tab in ("orders", "billing"):
         view = "invoices" if tab == "billing" else request.args.get("view", "active")
@@ -1042,17 +1119,70 @@ def dashboard():
     audit = tab == "inventory" and request.args.get("view") == "history"
     delivery = tab == "orders" and request.args.get("view") == "deliveries"
     queries = {}
-    context = dict(view=view, tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
+    context = dict(sales_home=sales_home,view=view, tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
 
     def read(key, sql, args=None):
         queries[key] = (sql, (g.b,) if args is None else args)
 
     if g.role == "owner":
         read("branches", "select id,name,state from branches order by id", ())
+    alert_location = g.b
+    if tab=="reports" and g.role=="owner" and request.args.get("scope","all")!="all":
+        alert_location=request.args.get("scope")
+    context["notices"]=rows("""
+        with alerts as (
+            select b, count(*) low, 0 late from products
+            where stock-held<=minimum and (:loc is null or b=:loc) group by b
+            union all
+            select b, 0 low, count(*) late from balances
+            where :sales and due<:today and due_now>0 and (:loc is null or b=:loc) group by b
+        )
+        select branches.id, branches.name, sum(low) low, sum(late) late
+        from alerts join branches on branches.id=alerts.b
+        group by branches.id order by branches.name
+    """,dict(loc=alert_location,sales=g.sales,today=today))
+    if tab == "account":
+        return render_template("desk.html",roles=ROLE_NAMES,compare=g.b is None,**context)
+    key = view or ("movements" if audit else tab)
+    metrics = {
+        "active": ("orders", "stage not in ('cancelled','closed','delivered')",
+                   [("Active orders","count(*)"),("Waiting","sum(case when stage='waiting' then 1 else 0 end)"),("Ready","sum(case when stage='ready' then 1 else 0 end)"),("Packed","sum(case when stage='packed' then 1 else 0 end)")]),
+        "deliveries": ("orders","stage in ('invoiced','dispatched','delivered','closed')",
+                   [("Deliveries","count(*)"),("Invoiced","sum(case when stage='invoiced' then 1 else 0 end)"),("In transit","sum(case when stage='dispatched' then 1 else 0 end)"),("Delivered","sum(case when stage in ('delivered','closed') then 1 else 0 end)")]),
+        "history": ("orders","stage in ('delivered','closed','cancelled')",
+                   [("Past orders","count(*)"),("Delivered","sum(case when stage='delivered' then 1 else 0 end)"),("Closed","sum(case when stage='closed' then 1 else 0 end)"),("Cancelled","sum(case when stage='cancelled' then 1 else 0 end)")]),
+        "roasting": ("batches","1=1",[("Batches","count(*)"),("Roasting","sum(case when status='roasting' then 1 else 0 end)"),("In review","sum(case when status='review' then 1 else 0 end)"),("Approved","sum(case when status='approved' then 1 else 0 end)")]),
+        "team": ("users","role!='owner'",[("Active members","sum(case when active=1 then 1 else 0 end)"),("Admins","sum(case when active=1 and role='admin' then 1 else 0 end)"),("Sales","sum(case when active=1 and role='sales' then 1 else 0 end)"),("Operations","sum(case when active=1 and role='operations' then 1 else 0 end)")]),
+    }
+    metrics["payments"] = metrics["invoices"] = ("balances","1=1",
+        [("Invoices issued","count(*)"),("Net collected","sum(total-credited-due_now)"),("Outstanding","sum(case when due_now>0 then due_now else 0 end)"),("Overdue","sum(case when due<:today then case when due_now>0 then due_now else 0 end else 0 end)")])
+    compare = g.role=="owner" and g.b is None and tab!="reports"
+    context.update(compare=compare, comparable=True)
+    if compare:
+        metrics["inventory"]=("products","1=1",[("Catalogue items","count(*)"),("Above threshold","sum(case when stock-held>minimum then 1 else 0 end)"),("Low stock","sum(case when stock-held<=minimum then 1 else 0 end)"),("Out of stock","sum(case when stock-held=0 then 1 else 0 end)")])
+        metrics["movements"]=("movements","1=1",[("Movements","count(*)"),("Increases","sum(case when qty>0 then 1 else 0 end)"),("Decreases","sum(case when qty<0 then 1 else 0 end)"),("Items affected","count(distinct product)")])
+        metrics["overview"]=metrics["active"]
+        metrics["create"]=metrics["active"]
+        if tab=="team":
+            context["owners"]=rows("select name from users where role='owner' and active=1 order by name")
+    if g.sales and key in metrics:
+        table,condition,fields=metrics[key]
+        # Only fixed expressions from the definitions above enter this query.
+        columns=", ".join(f"{expr} as n{i}" for i,(_,expr) in enumerate(fields))
+        query=f"select b,{columns} from {table} where {condition}"
+        if not compare:
+            query+=" and b=:branch"
+        grouped={r["b"]:r for r in rows(query+" group by b",dict(today=today,branch=g.b))}
+        context.update(labels=[v[0] for v in fields],money_cards=tab=="billing",
+                       figures=[sum(r[f"n{i}"] or 0 for r in grouped.values()) for i in range(4)])
+        if compare:
+            locations=rows("select id,name,state from branches order by id")
+            context.update(branches=locations,comparison=[(b,[grouped[b["id"]][f"n{i}"] or 0 for i in range(4)] if b["id"] in grouped else [0]*4) for b in locations])
+            return render_template("desk.html",roles=ROLE_NAMES,assignable=assignable(),**context)
     if (tab in ("overview", "inventory", "roasting") and not audit) or view == "create":
-        read("products", "select * from products where b=? order by name")
-    else:
-        read("low", "select count(*) as n from products where b=? and stock-held<=minimum")
+        if g.sales or tab != "overview":
+            read("products", "select * from products where b=? order by name" if g.sales else
+                 "select id,name,kind,unit,stock,held,minimum from products where b=? order by name")
     if tab in ("overview", "orders", "roasting", "inventory") and not audit and view != "create":
         condition = ""
         if tab in ("inventory", "roasting"):
@@ -1063,7 +1193,13 @@ def dashboard():
             condition = " and o.stage not in ('closed','cancelled','delivered')"
         elif delivery:
             condition = " and o.stage in ('invoiced','dispatched','delivered','closed')"
-        read("orders", """select o.*,c.name,t.due as planned_due,t.discount as planned_discount,
+        if not g.sales:
+            if tab == "overview":
+                condition = " and o.stage in ('waiting','ready','invoiced','dispatched')"
+            read("orders", """select o.*,c.name from orders o join customers c on c.id=o.customer
+                 where o.b=?""" + condition + (" order by o.id" if tab=="overview" else " order by o.id desc"))
+        else:
+            read("orders", """select o.*,c.name,t.due as planned_due,t.discount as planned_discount,
              t.taxrate as planned_rate,exists(select 1 from invoices i where i.ord=o.id) as billed
              from orders o left join order_terms t on t.ord=o.id join customers c
              on c.id=o.customer where o.b=?""" + condition + " order by o.id desc")
@@ -1072,10 +1208,9 @@ def dashboard():
             read("bills", """select i.id,i.ord,i.issued,i.due,i.total,i.due_now,i.credited,c.name,o.customer
                  from balances i join orders o on i.ord=o.id join customers c on o.customer=c.id
                  where i.b=? order by i.id desc""")
-        else:
-            read("late", "select count(*) as n from balances where b=? and due<? and due_now>0", (g.b,today))
     if tab == "orders":
-        read("items", """select l.*,p.name,p.unit from lines l join products p
+        read("items", ("select l.*,p.name,p.unit" if g.sales else
+             "select l.id,l.ord,l.product,l.qty,l.reserved,p.name,p.unit") + """ from lines l join products p
              on p.id=l.product where p.b=? order by l.id""")
         if view == "active":
             read("production", """select id,ord,status from batches where b=? and ord is not null
@@ -1083,9 +1218,18 @@ def dashboard():
         read("issues", "select * from exceptions where b=?")
         read("returns", """select r.*,l.ord,p.name from returns r join lines l
              on r.line=l.id join products p on p.id=l.product where r.b=?""")
-    if tab == "overview" and g.ops:
+    if tab == "overview" and g.role == "operations":
+        context["shift_date"] = date.fromisoformat(today).strftime("%A, %d %B %Y")
+        read("shift_stock", """select name,stock-held free,unit from products
+            where b=? and stock-held<=minimum order by stock-held<=0 desc,name limit 6""")
+        read("shift_batches", """select r.id,r.status,p.name from batches r
+            join products p on p.id=r.dest and p.b=r.b
+            where r.b=? and (r.status in ('roasting','rework') or
+            (r.status='review' and r.operator!=?)) order by r.id""",(g.b,g.u['id']))
+    elif tab == "overview" and g.ops:
         read("reviews", "select id,operator from batches where b=? and status='review'")
     if tab == "team":
+        context["defaults"] = print_options({"id": 0})
         if g.role == "owner":
             read("owners", "select name from users where role='owner' and active=1 order by name", ())
             read("network", """select b.id,b.name,b.state,
@@ -1101,10 +1245,10 @@ def dashboard():
         read("moves", """select m.*,p.name from movements m join products p
              on m.product=p.id where m.b=? order by m.id desc limit 200""")
         if g.ops and not audit:
-            read("purchases", """select po.*,p.name from purchases po join products p
+            read("purchases", """select po.id,po.supplier,po.qty,po.received,p.name from purchases po join products p
                  on po.product=p.id where po.b=? and po.received=0 order by po.id desc""")
     if tab == "roasting":
-        read("batches", """select r.*,p.name,s.name raw,u.name staff from batches r
+        read("batches", """select r.*,p.name,p.unit,s.name raw,u.name staff from batches r
              join products p on r.dest=p.id join products s on r.src=s.id
              join users u on u.id=r.operator where r.b=? order by r.id desc""")
         read("photos", "select id,batch from photos where b=?")
@@ -1126,20 +1270,49 @@ def dashboard():
                 order by source_id desc""")
         else:
             read("history", "select * from archive where b=? order by source_id desc")
-    if tab == "reports":
+    stock_page = g.role == "owner" and tab == "inventory" and not audit
+    if tab == "reports" or stock_page:
         days = request.args.get("days", 30, type=int)
         if days not in (7, 30, 90, 182, 365):
             abort(400)
         context["days"] = days
         since = (date.today() - timedelta(days=days - 1)).isoformat()
-        read("report", """select p.name,p.unit,sum(l.qty) sold,sum((l.price*l.qty+500)/1000) gross,p.stock,p.held
-             from lines l join orders o on o.id=l.ord join products p on l.product=p.id
-             where o.b=? and o.stage in ('delivered','closed') and o.delivered>=? group by p.id""",
-             (g.b, since))
-        read("summary", """select b.name,count(i.id) count,coalesce(sum(i.total-i.credited),0) sales,
-             coalesce(sum(i.due_now),0) balance from branches b left join balances i
-             on i.b=b.id and i.issued>=? where b.id=? or ?='owner' group by b.id""",
-             (since, g.b, g.role))
+        scope = request.args.get("scope", "all" if g.role == "owner" else str(g.b))
+        if stock_page:
+            scope = str(g.b)
+        if g.role != "owner" and scope != str(g.b):
+            abort(403)
+        if scope != "all" and not re.fullmatch(r"[1-9][0-9]{0,17}", scope):
+            abort(400)
+        selected = None if scope == "all" else int(scope)
+        context.update(scope=selected, since=since)
+        if sales_home:
+            read("trend", """select issued,sum(total-credited) amount from balances
+                 where issued between ? and ? and (? is null or b=?) group by issued order by issued""",
+                 (since,today,selected,selected))
+        else:
+            read("report", """select b.name location,p.name,p.unit,sum(l.qty) sold,
+             sum((l.price*l.qty+500)/1000) gross,p.stock,p.held
+             from lines l join orders o on o.id=l.ord join products p on l.product=p.id and p.b=o.b
+             join branches b on b.id=o.b
+             where (? is null or o.b=?) and o.stage in ('delivered','closed')
+             and o.delivered>=? and o.delivered<? group by b.id,p.id order by gross desc""",
+             (selected,selected,since,(date.today()+timedelta(days=1)).isoformat()))
+        if not stock_page:
+            read("summary", """with scoped as (
+             select b, total-credited sales,due_now,credited,issued>=? current_period
+             from balances where issued between ? and ? and (? is null or b=?))
+             select b.id,b.name,b.state,count(case when i.current_period then 1 end) count,
+             sum(case when i.current_period then sales else 0 end) sales,
+             sum(case when not i.current_period then sales else 0 end) previous,
+             sum(case when i.current_period then credited else 0 end) credits,
+             sum(case when i.current_period then sales-due_now else 0 end) collected,
+             sum(case when i.current_period and due_now>0 then due_now else 0 end) outstanding,
+             sum(case when i.current_period and due_now<0 then -due_now else 0 end) refundable
+             from branches b left join scoped i on i.b=b.id
+             where (? is null or b.id=?) group by b.id order by sales desc,b.id""",
+             (since,(date.today()-timedelta(days=2*days-1)).isoformat(),today,
+              selected,selected,selected,selected))
 
     if PG_URL:
         context.update(g.db.page(queries))
@@ -1157,16 +1330,37 @@ def dashboard():
                     customer_id=record.get("saiko_customer_id"),
                     bill=invoice if isinstance(invoice, dict) else {},
                 ))
+    if tab == "reports":
+        if not context["summary"]:
+            abort(404)
+        context["totals"] = {key: sum(r[key] for r in context["summary"])
+                             for key in ("sales","count","previous","credits","collected","outstanding","refundable")}
+    if sales_home:
+        start = date.fromisoformat(since)
+        step = (days+30)//31
+        amounts = {r['issued']:r['amount'] for r in context['trend']}
+        bars = []
+        for offset in range(0,days,step):
+            dates = [start+timedelta(days=d) for d in range(offset,min(days,offset+step))]
+            label = dates[0].strftime('%d %b %Y')
+            if len(dates)>1:
+                label += " – "+dates[-1].strftime('%d %b %Y')
+            bars.append(dict(label=label,amount=sum(amounts.get(str(d),0) for d in dates)))
+        context.update(bars=bars, peak=max(1,max(r['amount'] for r in bars)))
     net = {}
-    for line in context.get("items", []):
+    for line in (context.get("items", []) if g.sales else []):
         net[line["ord"]] = net.get(line["ord"], 0) + (line["qty"] * line["price"] + 500) // 1000
-    if tab == "overview":
+    if g.sales and tab == "overview":
         context["stock_preview"] = sorted(
             context["products"], key=lambda p: (p["stock"]-p["held"] > p["minimum"], p["stock"]-p["held"])
         )[:6]
     context["net"] = net
     return render_template("desk.html", roles=ROLE_NAMES, assignable=assignable(), **context)
 
+
+from analytics import dashboard_props, summary
+app.add_url_rule("/api/dashboard/summary","dashboard_summary",summary)
+app.jinja_env.globals.update(dashboard_props=dashboard_props)
 
 if __name__ == "__main__":
     from waitress import serve

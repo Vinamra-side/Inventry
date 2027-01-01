@@ -1,0 +1,38 @@
+<section class="op-home" id="queue">
+  <div class="op-title">
+    <div><small>Operations · {{g.branch.name}}</small><h1>Work queue</h1></div>
+    <time datetime="{{today}}">{{shift_date}}</time>
+  </div>
+  <div class="op-links">
+    {% for label,key,route,tone in [('Inventory','inventory','inventory','rose'),('Roasting','roasting','roasting','gold'),('Packing','orders','orders&stage=ready','mint'),('Deliveries','truck','orders&view=deliveries','blue')] %}
+    <a href="/?tab={{route}}"><span class="op-symbol {{tone}}">{{icon(key)}}</span>{{label}}</a>
+    {% endfor %}
+  </div>
+  {% macro task(url,ico,tone,title,ref,action) %}
+    <a class="op-task" href="{{url}}">
+      <span class="op-symbol {{tone}}">{{icon(ico)}}</span>
+      <span><b>{{title}}</b><span class="op-sub">{{ref}}</span></span>
+      <span class="op-action">{{action}} →</span>
+    </a>
+  {% endmacro %}
+  <div class="op-columns">
+    <article>
+      <div class="op-head"><h2>Up next</h2><a href="/?tab=orders">All orders →</a></div>
+      {% for r in shift_batches %}
+      {{task('/?tab=roasting#batch-' ~ r.id,'roasting','gold',r.name,'Batch #' ~ r.id,{'roasting':'Check roast','review':'Verify batch','rework':'Start rework'}[r.status])}}
+      {% endfor %}
+      {% for o in orders %}
+        {% set ico,tone,action={'ready':('inventory','mint','Pack order'),'invoiced':('truck','blue','Dispatch'),'dispatched':('truck','blue','Confirm delivery'),'waiting':('clock','gold','Check stock')}[o.stage] %}
+        {{task('/?tab=orders#o' ~ o.id,ico,tone,o.name,'Order #' ~ o.id ~ ' · ' ~ o.created[:10],action)}}
+      {% endfor %}
+      {% if not shift_batches and not orders %}<p class="op-clear">All caught up. New orders and roasting tasks will appear here.</p>{% endif %}
+    </article>
+    <article>
+      <div class="op-head"><h2>Low stock</h2><a href="/?tab=inventory&amp;stock=low#catalog">View all →</a></div>
+      {% for item in shift_stock %}
+      <div class="op-stock"><span>{{item.name}}</span><b class="{{'zero' if item.free<=0}}">{{(item.free|qty) ~ ' ' ~ item.unit if item.free>0 else 'Out of stock'}}</b></div>
+      {% else %}<p class="op-clear">No low-stock items.</p>{% endfor %}
+      <a class="op-update" href="/?tab=inventory">＋ Record stock movement</a>
+    </article>
+  </div>
+</section>

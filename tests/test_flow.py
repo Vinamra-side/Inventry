@@ -53,9 +53,19 @@ class Flow(unittest.TestCase):
         with self.c.session_transaction() as s:
             self.assertIn("uid", s)
 
+        self.branch = self.scalar("select b from users where name='%s'" % user)
+        if user == 'owner':
+            self.assertIn(b'Sales overview',res.data)
+            self.select_location(1)
+
+    def select_location(self, branch):
+        self.branch=branch
+        self.assertEqual(self.c.get(f"/?tab=inventory&location={branch}").status_code,200)
+
     def post(self, action, code=302, fail=False, **kw):
         with self.c.session_transaction() as s:
             kw["csrf"] = s["csrf"]
+        kw.setdefault("scope", self.branch)
         kw.setdefault("token", secrets.token_hex(16))
         res = self.c.post("/do/" + action, data=kw)
         self.assertEqual(res.status_code, code, action)
@@ -93,6 +103,8 @@ class Flow(unittest.TestCase):
         ]:
             self.assertEqual(self.c.get("/?tab=" + t).status_code, 200)
 
+        self.select_location(1)
+
     def test_end_to_end(self):
         self.seed()
         self.assertEqual(self.scalar("select stage from orders"), "waiting")
@@ -100,7 +112,8 @@ class Flow(unittest.TestCase):
         self.login("ops")
         self.post("start_roast", src=1, dest=2, ord=1, qty=3)
         self.post("photos", id=1, fail=True)
-        self.post("complete_roast", id=1, qty=2.5)
+        self.post("complete_roast", id=1)
+        self.assertEqual(self.scalar("select output from batches where id=1"),2550)
         self.post("complete_roast", id=1, qty=2.5, fail=True)
         self.post("photos", id=1, images=(io.BytesIO(b"bad"), "a.jpg"), fail=True)
         pic = io.BytesIO()
@@ -121,7 +134,7 @@ class Flow(unittest.TestCase):
         self.post("entry", id=1, amount=100, kind="payment", ref="p1", fail=True)
         self.post("advance", id=1, target="dispatched", tracking="track")
         self.post("advance", id=1, target="dispatched", tracking="track", fail=True)
-        self.assertEqual(self.scalar("select stock from products where id=2"), 500)
+        self.assertEqual(self.scalar("select stock from products where id=2"), 550)
         self.post("advance", id=1, target="delivered", proof="received")
         self.assertEqual(self.scalar("select stage from orders"), "delivered")
         self.post("entry", id=1, amount="309.50", kind="payment", ref="p2")
@@ -132,7 +145,7 @@ class Flow(unittest.TestCase):
         self.post(
             "return_item", id=1, line=1, qty=1, reason="return", disposition="restock"
         )
-        self.assertEqual(self.scalar("select stock from products where id=2"), 1500)
+        self.assertEqual(self.scalar("select stock from products where id=2"), 1550)
         self.post(
             "return_item",
             id=1,
@@ -155,7 +168,7 @@ class Flow(unittest.TestCase):
             disposition="restock",
             code=404,
         )
-        self.assertEqual(self.scalar("select stock from products where id=2"), 1500)
+        self.assertEqual(self.scalar("select stock from products where id=2"), 1550)
         self.post(
             "return_item",
             id=1,
@@ -183,11 +196,11 @@ class Flow(unittest.TestCase):
             self.db.execute("update branches set name='Renamed business' where id=1")
         preview = self.c.get("/invoices/1/print")
         self.assertEqual(preview.status_code, 200)
-        for value in (b"F1-INV-000001", b"New Shop", b"126.00", b"2099-01-01"):
+        for value in (b"F1-INV-000001", b"New Shop", b"126.00", b"1 Jan 2099"):
             self.assertIn(value, preview.data)
         self.assertNotIn(b"Renamed business", preview.data)
         for view in ("invoices", "payments", "active"):
-            self.assertIn(b'/invoices/1/print', self.c.get("/?tab=orders&view=" + view).data)
+            self.assertIn(b'/invoices/1/print', self.c.get("/?tab=orders&location=1&view=" + view).data)
         self.assertEqual(self.scalar("select stage from orders where id=2"), "ready")
         self.assertEqual(self.scalar("select held from products where id=1"), 1000)
         self.post("cancel", id=2, fail=True)
@@ -219,7 +232,7 @@ class Flow(unittest.TestCase):
         self.post("direct_invoice", customer=2, **args)
         self.assertEqual(self.scalar("select count(*) from customers"), 2)
         self.assertEqual(self.scalar("select count(*) from orders where customer=2"), 2)
-        self.post("switch", id=2)
+        self.select_location(2)
         self.post("direct_invoice", customer=2, fail=True, **args)
         self.post("direct_invoice", customer=2, fail=True, **dict(args, franchise=2))
         self.assertEqual(self.scalar("select count(*) from customers where b=2"), 0)
@@ -231,27 +244,27 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.scalar("select discount from order_terms where ord=2"), 2000)
         self.assertEqual(self.scalar("select stage from orders where id=2"), "waiting")
         self.post("cancel", id=2)
-        self.assertNotIn(b'id="o2"', self.c.get("/?tab=orders").data)
-        self.assertIn(b'id="o2"', self.c.get("/?tab=orders&view=history").data)
+        self.assertNotIn(b'id="o2"', self.c.get("/?tab=orders&location=1").data)
+        self.assertIn(b'id="o2"', self.c.get("/?tab=orders&location=1&view=history").data)
         self.login("ops")
         for view in ("create", "payments", "invoices"):
-            self.assertEqual(self.c.get("/?tab=orders&view=" + view).status_code, 403)
+            self.assertEqual(self.c.get("/?tab=orders&location=1&view=" + view).status_code, 403)
         for view in ("active", "history"):
-            res = self.c.get("/?tab=orders&view=" + view)
+            res = self.c.get("/?tab=orders&location=1&view=" + view)
             self.assertEqual(res.status_code, 200)
             self.assertNotIn(b"Imported order archive", res.data)
 
     def test_franchise_team(self):
         page = self.c.get("/?tab=team").data
-        self.assertIn(b"Manage B", page)
-        self.post("switch", id=2)
+        self.assertIn(b"Franchise comparison", page)
+        self.select_location(2)
         self.post("account", scope=1, code=409, name="wrong", role="sales", password=self.password)
         self.assertEqual(self.scalar("select count(*) from users where name='wrong'"), 0)
         self.post("account", scope=2, name="new", role="admin", password=self.password)
         self.assertEqual(self.scalar("select b from users where name='new'"), 2)
         self.login("new")
         self.assertNotIn(b"Manage A", self.c.get("/?tab=team").data)
-        self.post("switch", id=1, code=403)
+        self.assertEqual(self.c.get("/?tab=inventory&location=1").status_code,403)
         for role in ("owner", "admin"):
             self.post("account", name="test", role=role, password=self.password, code=403)
         self.post("account", name="worker", role="sales", password=self.password)
@@ -271,7 +284,7 @@ class Flow(unittest.TestCase):
         self.assertEqual(worker.get("/").location, "/login")
         self.c = worker
         self.login("worker")
-        self.assertIn(b"Dispatch &amp; delivery", self.c.get("/").data)
+        self.assertIn(b"Work queue", self.c.get("/").data)
         self.assertEqual(self.c.get("/?tab=reports").status_code, 403)
         self.c = manager
         self.post("reset_password", id=uid, password="tiny", fail=True)
@@ -298,6 +311,17 @@ class Flow(unittest.TestCase):
         self.c = app.test_client()
         self.login("ops")
 
+    def test_operations_queue(self):
+        self.seed()
+        self.login("ops")
+        page = self.c.get("/").data
+        self.assertIn(b"Work queue",page)
+        self.assertNotIn(b"dashboard-data",page)
+        self.assertNotIn(b"/do/change_password",page)
+        self.assertIn(b"/do/change_password",self.c.get("/?tab=account").data)
+        self.assertEqual(self.c.get("/api/dashboard/summary").status_code,403)
+        self.assertNotIn(b"data-price=",self.c.get("/?tab=inventory").data)
+
     def test_guard(self):
         self.seed()
         self.assertEqual(self.c.post("/do/stock").status_code, 400)
@@ -317,10 +341,10 @@ class Flow(unittest.TestCase):
         for tab in ("overview", "inventory", "roasting", "team", "reports", "orders", "billing"):
             page = self.c.get("/?tab=" + tab)
             self.assertEqual(page.status_code, 200)
-            self.assertIn("Low stock · 1", page.get_data(as_text=True))
-        self.post("switch", id=2)
-        self.assertNotIn("Low stock · 1", self.c.get("/?tab=team").get_data(as_text=True))
-        self.assertNotIn(b"Low test", self.c.get("/?tab=inventory").data)
+            self.assertIn("Low stock <strong>1", page.get_data(as_text=True))
+        self.select_location(2)
+        self.assertNotIn("Low stock <strong>1", self.c.get("/?tab=team&location=2").get_data(as_text=True))
+        self.assertNotIn(b"Low test", self.c.get("/?tab=inventory&location=2").data)
 
     def test_stock(self):
         self.seed()
@@ -382,11 +406,11 @@ class Flow(unittest.TestCase):
         self.post("purchase", id=1, supplier="S", qty=10, amount=50)
         self.post("receive", id=1)
         self.post("receive", id=1, fail=True)
-        self.post("switch", id=2)
+        self.select_location(2)
         self.post(
             "product", name="Test", kind="instant", unit="kg", price="100", minimum=1
         )
-        self.post("switch", id=1)
+        self.select_location(1)
         self.post("transfer", id=1, to=2, qty=4)
         self.assertEqual(self.scalar("select stock from products where b=2"), 4000)
         day = date(2024, 1, 1)

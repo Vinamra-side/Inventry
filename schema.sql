@@ -29,3 +29,5 @@ CREATE TABLE IF NOT EXISTS order_terms(
     ord INTEGER PRIMARY KEY REFERENCES orders(id),
     due TEXT NOT NULL, discount INTEGER NOT NULL, taxrate INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS print_settings (b integer, invoice integer, payload text NOT NULL, PRIMARY KEY(b,invoice));

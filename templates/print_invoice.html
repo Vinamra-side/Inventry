@@ -1,44 +1,29 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{number}}</title>
-  <link rel="stylesheet" href="/static/invoice.css">
-  <script defer src="/static/invoice.js"></script>
-</head>
-<body>
-<nav><a href="/pdf/{{inv.id}}">Open PDF</a><button type="button">Print invoice</button></nav>
-<main>
-  <header><div><strong>SAIKO</strong><h1>Invoice</h1></div>
-    <div><b>{{number}}</b><br>Order #{{inv.ord}}<br>Issued {{inv.issued}}<br>Due {{inv.due}}</div>
-  </header>
-  <section>
-    {% for label,party in [('From',data.seller),('Bill to',data.buyer)] %}
-    <div><small>{{label}}</small><b>{{party.name}}</b>
-      {% if party.address %}<div>{{party.address}}</div>{% endif %}
-      {% if party.state %}<div>{{party.state}}</div>{% endif %}
-      {% if party.phone %}<div>{{party.phone}}</div>{% endif %}
-      {% if party.taxid %}<div>Tax ID {{party.taxid}}</div>{% endif %}
-      {% if loop.last %}<div>Customer F{{inv.b}}-C{{'%05d'|format(party.id)}}</div>{% endif %}
-    </div>
-    {% endfor %}
-  </section>
-  <table>
-    <thead><tr><th>Item</th><th>Quantity</th><th>Unit price (INR)</th><th>Amount (INR)</th></tr></thead>
-    <tbody>
-    {% for line in data['items'] %}
-    <tr><td>{{line.name}}</td><td>{{line.qty|qty}} {{line.unit}}</td><td>{{line.price|money}}</td>
-      <td>{{((line.qty * line.price + 500) // 1000)|money}}</td></tr>
-    {% endfor %}
-    </tbody>
-  </table>
-  <footer>
-    <div>Subtotal <span>{{inv.net|money}}</span></div>
-    <div>Discount <span>{{'−' if inv.discount}}{{inv.discount|money}}</span></div>
-    <div>Tax ({{'%g'|format(inv.taxrate/100)}}%) <span>{{inv.tax|money}}</span></div>
-    <div>Invoice total <span>INR {{inv.total|money}}</span></div>
-  </footer>
-</main>
-</body>
-</html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{v.no}}</title><link rel="stylesheet" href="/static/invoice.css?v=saiko27"><script defer src="/static/invoice.js?v=saiko27"></script></head>
+<body><nav><a href="/?tab=orders&amp;view=invoices{% if g.role=='owner' %}&amp;location={{g.b}}{% endif %}">← Invoices</a><a href="/pdf/{{inv.id}}">Open PDF</a><button type="button">Print invoice</button></nav>
+{% if g.manage and settings_available() %}
+<details><summary>Edit invoice details</summary>
+<form method="post" action="/invoices/{{inv.id}}/print">
+<input type="hidden" name="csrf" value="{{session.csrf}}">
+<p>These details appear on the printout and PDF. Amounts and recorded customer information stay unchanged.</p>
+{% for title,group in [('This invoice',extra),('Seller, bank and terms',fields)] %}
+<h2>{{title}}</h2><section>
+{% for k,label in group.items() %}
+<label>{{label}}
+{% if k in ['terms','ship','branch'] %}<textarea rows="{{5 if k=='terms' else 2}}" maxlength="{{1400 if k=='terms' else 300}}" name="{{k}}">{{opts.get(k,'')}}</textarea>{% if k=='terms' %}<button id="suggest" data-terms="{{terms}}" type="button">Use Saiko terms</button>{% endif %}
+{% else %}<input name="{{k}}" maxlength="300" value="{{opts.get(k,'')}}">{% endif %}</label>
+{% endfor %}
+{% if loop.first %}<label>Tax label (combined amount)<select name="tax">{% for t in ['Tax','IGST','CGST + SGST','CGST + UTGST'] %}<option {{'selected' if opts.get('tax')==t}}>{{t}}</option>{% endfor %}</select></label>{% endif %}
+</section>{% endfor %}
+<p><label><input type="checkbox" name="reuse"> Use seller, bank and terms as defaults for this franchise’s new invoices</label></p>
+<button>Save invoice details</button></form></details>{% endif %}
+<main><header><img class="brand" src="/static/saiko-logo-clean.png" alt="Saiko"><div>{% for x in v.seller %}{% if loop.first %}<strong>{{x}}</strong>{% else %}<div>{{x}}</div>{% endif %}{% endfor %}</div>
+<div><h1>Invoice</h1><b>{{v.no}}</b><div>Order #{{v.order}}</div></div></header>
+<section class="meta">{% for label,x in v.meta %}<div><small>{{label}}</small>{{x}}</div>{% endfor %}</section>
+<section>{% for label,ls in [('Bill to',v.buyer),('Ship to',v.ship)] %}<div><small>{{label}}</small>{% for x in ls %}<div>{{x}}</div>{% endfor %}</div>{% endfor %}</section>
+<table><thead><tr><th>Description</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr></thead>
+<tbody>{% for name,hsn,q,r,a in v.lines %}<tr><td><b>{{name}}</b><div>{{hsn}}</div></td><td>{{q}}</td><td>{{r}}</td><td>{{a}}</td></tr>{% endfor %}</tbody></table>
+<aside>{% for k,x in v.total %}<div><span>{{k}}</span><b>{{x}}</b></div>{% endfor %}</aside>
+{% if v.bank %}<section class="bank"><small>Bank details</small>{% for k,x in v.bank %}<div>{{k}}<br><b>{{x}}</b></div>{% endfor %}</section>{% endif %}
+{% if v.terms %}<article><small>Terms and conditions</small>{% for x in v.terms %}<div>{{x}}</div>{% endfor %}</article>{% endif %}
+<footer>Thanks for your business.<b>{{v.no}}</b></footer></main></body></html>

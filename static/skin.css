@@ -191,7 +191,7 @@ body>header #mode:focus-visible,body>header .alerts-menu summary:focus-visible{o
 #workspace .password-settings{max-width:520px;margin:24px auto;display:grid;gap:16px}
 
 @media (min-width:961px){
-  #sidebar{background:rgba(229,239,252,.96)}
-  :root[data-theme=dark] #sidebar{background:rgba(23,36,59,.96)}
   #sidebar nav{flex:1 1 auto;min-width:0;justify-content:flex-end}
+  #sidebar nav a:where(:not([aria-current],.pending,:hover,:focus-visible)){background:#e5effc;color:#233e63}
+  :root[data-theme=dark] #sidebar nav a:where(:not([aria-current],.pending,:hover,:focus-visible)){background:#253b59;color:#e0edff}
 }

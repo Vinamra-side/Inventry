@@ -18,6 +18,7 @@ from flask import (
 )
 from werkzeug.security import generate_password_hash, check_password_hash
 from blend_recipes import blend_components
+from status_pages import register_errors
 
 ROOT = Path(__file__).resolve().parent
 HOME = Path(os.environ.get("SAIKO_HOME", ROOT / "instance")).resolve()
@@ -44,6 +45,7 @@ def session_key():
 
 
 app = Flask(__name__)
+register_errors(app)
 app.config.update(
     SECRET_KEY=session_key(),
     MAX_CONTENT_LENGTH=12 * 1024**2,
@@ -198,12 +200,12 @@ def initialize_hosted():
 
 @app.before_request
 def guard():
-    if request.endpoint == "static":
+    if request.endpoint == "static" or request.routing_exception is not None:
         return
     if HOSTED and not PG_URL:
-        return "Persistent storage required. Set SAIKO_DATABASE_URL and follow the hosted setup guide.", 503
+        abort(503)
     if not app.secret_key:
-        return "Set a stable SECRET_KEY of at least 32 random characters.", 503
+        abort(503)
     # A signed session supplies the form token. Only submission needs storage.
     if request.endpoint == "login" and request.method in ("GET", "HEAD"):
         return
@@ -213,9 +215,9 @@ def guard():
         try:
             g.db = Store(PG_URL, dashboard=request.endpoint == "dashboard")
             if request.endpoint == "login" and not one("SELECT to_regclass('saiko_v1.users')")[0] and not initialize_hosted():
-                return "Database setup required. Run python manage.py setup from a trusted computer.", 503
+                abort(503)
         except psycopg2.Error:
-            return "Persistent database unavailable. Verify the hosted database settings.", 503
+            abort(503)
     else:
         g.db = connect()
     if request.method == "POST":
@@ -1177,7 +1179,9 @@ TABS = {
 def dashboard():
     if request.args.get("tab") == "customers":
         return redirect("/?tab=billing")
-    tab = TABS.get(request.args.get("tab"), "overview")
+    tab = request.args.get("tab", "overview")
+    if tab not in TABS:
+        abort(404)
     sales_home = g.role == 'owner' and tab == 'overview' and request.args.get('view') != 'work'
     if sales_home:
         tab = 'reports'

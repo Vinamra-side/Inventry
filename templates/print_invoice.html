@@ -26,4 +26,4 @@
 <aside>{% for k,x in v.total %}<div><span>{{k}}</span><b>{{x}}</b></div>{% endfor %}</aside>
 {% if v.bank %}<section class="bank"><small>Bank details</small>{% for k,x in v.bank %}<div>{{k}}<br><b>{{x}}</b></div>{% endfor %}</section>{% endif %}
 {% if v.terms %}<article><small>Terms and conditions</small>{% for x in v.terms %}<div>{{x}}</div>{% endfor %}</article>{% endif %}
-<footer>Thanks for your business.<b>{{v.no}}</b></footer></main></body></html>
+<footer>Thanks for your business.<b>{{v.no}}</b></footer></main>{% include 'waiting.html' %}</body></html>

@@ -1,0 +1,9 @@
+{% if not code %}<link rel="stylesheet" href="/static/status.css?v=1">{% endif %}
+<dialog id="saiko-wait" class="saiko-status" aria-labelledby="wait-title" aria-describedby="wait-text">
+  {% include 'status_mark.html' %}
+  <div class="status-label">Saiko Inventory</div>
+  <h2 id="wait-title">Still loading</h2>
+  <p id="wait-text" role="status">This is taking a little longer than usual.</p>
+  <button type="button" class="status-alt">Dismiss</button>
+</dialog>
+<script defer src="/static/waiting.js?v=1"></script>

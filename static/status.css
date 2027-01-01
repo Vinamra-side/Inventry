@@ -1,0 +1,45 @@
+@font-face{font-family:SaikoStatus;src:url(dm-sans.woff2);font-display:swap;font-weight:100 1000}
+.saiko-error,.saiko-status{
+  --st-card:#ffffffed;--st-text:#241827;--st-dim:#67586b;--st-pink:#aa2165;
+  --st-line:#4f1c411c;--st-soft:#ffedf6;--st-base:#f9f5f9;
+}
+:root[data-theme=dark] :is(.saiko-status,.saiko-error){
+  --st-card:#211e2af5;--st-text:#fff8fc;--st-dim:#d2c6d3;--st-pink:#ff96cc;
+  --st-line:#ffffff20;--st-soft:#412536;--st-base:#100f18;color-scheme:dark;
+}
+body.saiko-error{
+  display:grid;place-items:center;min-height:100vh;min-height:100dvh;margin:0;
+  background:radial-gradient(ellipse at 16% 10%,#e554a12b,transparent 56%),
+    radial-gradient(ellipse at 90% 92%,#8365da29,transparent 51%),var(--st-base);
+}
+main.saiko-status,dialog#saiko-wait{
+  box-sizing:border-box;width:min(480px,calc(100% - 32px));margin:24px auto;padding:40px;
+  text-align:center;border:1px solid var(--st-line);border-radius:32px;
+  background:var(--st-card);color:var(--st-text);font:16px/1.5 SaikoStatus,system-ui,sans-serif;
+  box-shadow:0 24px 64px #230d301c,inset 0 1px #ffffff20;overflow-wrap:anywhere
+}
+dialog#saiko-wait{margin:auto;max-height:calc(100dvh - 32px);width:min(416px,calc(100% - 32px))}
+dialog#saiko-wait:not([open]){display:none}
+dialog#saiko-wait::backdrop{background:#120c1bb0;backdrop-filter:blur(5px)}
+.saiko-status .status-logo{display:block;margin:0 auto 32px}
+.saiko-status .saiko-mark{display:grid;place-items:center;width:112px;height:112px;margin:0 auto 24px;
+  background:var(--st-soft);color:var(--st-pink);border-radius:50%;box-shadow:0 0 0 8px var(--st-line)}
+.saiko-status .saiko-mark svg{width:64px;height:64px}
+.saiko-status .status-label{font-size:12px;text-transform:uppercase;letter-spacing:2px;font-weight:800;color:var(--st-pink)}
+.saiko-status :is(h1,h2){font:800 32px/1.15 SaikoStatus,system-ui,sans-serif;letter-spacing:-1px;margin:8px 0 16px;color:inherit}
+.saiko-status p{margin:0 0 24px;font:inherit;color:var(--st-dim)}
+.saiko-status nav{display:grid;gap:8px}
+.saiko-status :is(.status-action,.status-alt){
+  display:flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:48px;
+  padding:8px 16px;margin:auto;width:100%;border:0;border-radius:16px;cursor:pointer;
+  font:700 16px SaikoStatus,system-ui,sans-serif;text-decoration:none;background:#b32370;color:white
+}
+.saiko-status .status-alt{background:var(--st-soft);color:var(--st-pink)}
+.saiko-status :is(a,button):hover{filter:brightness(.93)}
+.saiko-status :is(a,button):focus-visible{outline:3px solid var(--st-pink);outline-offset:3px}
+@media(prefers-reduced-motion:no-preference){
+ #saiko-wait[open] .steam{animation:saiko-steam 1.6s ease-in-out infinite alternate}
+ @keyframes saiko-steam{to{transform:translateY(-4px);opacity:.35}}
+}
+@media(max-width:520px){main.saiko-status,dialog#saiko-wait{padding:32px 24px}.saiko-status :is(h1,h2){font-size:24px}}
+@media print{dialog#saiko-wait{display:none!important}}

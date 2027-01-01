@@ -262,6 +262,39 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.c.get("/").status_code,200)
         self.assertIn(b"Add franchise",self.c.get("/?tab=team").data)
 
+    def test_status_screens(self):
+        from unittest.mock import patch
+        for path in ("/missing", "/?tab=unknown", "/?tab=orders&view=unknown"):
+            r = self.c.get(path)
+            self.assertEqual(r.status_code, 404)
+            self.assertIn(b"Page not found", r.data)
+            self.assertEqual(r.headers["Cache-Control"],"no-store")
+        self.assertEqual(app.test_client().get("/missing").status_code,404)
+        wrong_method = self.c.get("/do/account")
+        self.assertEqual(wrong_method.status_code,405)
+        self.assertIn("POST",wrong_method.headers["Allow"])
+        with self.c.session_transaction() as s:
+            csrf=s["csrf"]
+        conflict=self.c.post("/do/account",data=dict(csrf=csrf,scope=2,name="sensitive123"))
+        self.assertEqual(conflict.status_code,409)
+        self.assertIn(b"Return to Team",conflict.data)
+        self.assertNotIn(b"sensitive123",conflict.data)
+        self.assertNotIn(b"Try again",conflict.data)
+        self.select_location(1)
+        api=self.c.get('/api/dashboard/summary?period=bad')
+        self.assertEqual(api.status_code,400)
+        self.assertEqual(api.get_json()['status'],400)
+        with patch.dict(app.config,PROPAGATE_EXCEPTIONS=False), patch.object(app,'log_exception'), \
+             patch.dict(app.view_functions,dashboard=lambda: 1/0):
+            page=self.c.get("/")
+            self.assertEqual(page.status_code,500)
+            self.assertIn(b"Something went wrong",page.data)
+            self.assertNotIn(b"ZeroDivisionError",page.data)
+        self.login("ops")
+        denied=self.c.get("/?tab=team")
+        self.assertEqual(denied.status_code,403)
+        self.assertIn(b"Access restricted",denied.data)
+
     def test_direct_invoice(self):
         self.seed()
         self.assertEqual(self.c.get("/?tab=customers").location, "/?tab=billing")

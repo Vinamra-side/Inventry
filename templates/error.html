@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{code}} · {{title}} | Saiko Inventory</title>
+  <script src="/static/theme.js?v=saiko27"></script>
+  <link rel="stylesheet" href="/static/status.css?v=1">
+</head>
+<body class="saiko-error">
+  <main class="saiko-status">
+    <img class="status-logo" src="/static/saiko-logo-clean.png" width="96" alt="Saiko">
+    {% include 'status_mark.html' %}
+    <div class="status-label">Error {{code}}</div>
+    <h1>{{title}}</h1>
+    <p>{{message}}</p>
+    <nav aria-label="Recovery">
+      <a class="status-action" href="{{primary[0] or ''}}">{{primary[1]}}</a>
+      {% if secondary %}<a class="status-alt" href="{{secondary[0]}}">{{secondary[1]}}</a>{% endif %}
+    </nav>
+  </main>
+  {% include 'waiting.html' %}
+</body>
+</html>

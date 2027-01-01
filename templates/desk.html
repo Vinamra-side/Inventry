@@ -447,4 +447,4 @@
 </details>
 {% endif %}
 <details><summary>Recent activity</summary>{% for e in events %}<p>{{e.created}} · {{e.actor}} · {{e.action}}</p>{% endfor %}</details>
-{% endif %}{% endif %}</main><script defer src="/static/workspace.js?v=clean1"></script></body></html>
+{% endif %}{% endif %}</main><script defer src="/static/workspace.js?v=clean1"></script>{% include 'waiting.html' %}</body></html>

@@ -19,14 +19,14 @@ class HostedStartup(unittest.TestCase):
 from app import app
 res = app.test_client().get('/login')
 assert res.status_code == 503
-assert b'Persistent storage' in res.data
+assert b'Temporarily unavailable' in res.data and b'SAIKO_DATABASE_URL' not in res.data
 """
             subprocess.run([sys.executable, "-B", "-c", script], env=env, cwd=root, check=True)
             env["SAIKO_DATABASE_URL"] = "postgresql://unused.invalid/test"
             script = """
 from app import app
 res = app.test_client().get('/login')
-assert res.status_code == 503 and b'SECRET_KEY' in res.data
+assert res.status_code == 503 and b'Temporarily unavailable' in res.data and b'SECRET_KEY' not in res.data
 """
             subprocess.run([sys.executable, "-B", "-c", script], env=env, cwd=root, check=True)
 

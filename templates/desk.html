@@ -165,7 +165,7 @@
 {% if g.u.id!=r.operator %}{% call form('verify',r.id) %}{{inp('reason','Reason for rework or rejection','text','',false)}}<button name="status" value="approved">Approve</button><button name="status" value="rework">Rework</button><button name="status" value="rejected">Reject</button>{% endcall %}{% else %}<p>Awaiting verification by another operator or manager.</p>{% endif %}
 {% elif r.status=='rework' %}{% call form('rework',r.id) %}<button>Start rework</button>{% endcall %}{% endif %}</section>{% endmacro %}
 {% if tab=='roasting' and not compare %}
-<link rel="stylesheet" href="/static/roast.css?v=3">
+<link rel="stylesheet" href="/static/roast.css?v=4">
 <script defer src="/static/roast.js?v=3"></script>
 {% endif %}
 {% if g.ops and (my_timers or g.offer_notifications or tab=='account' or (tab=='roasting' and not compare)) %}
@@ -398,7 +398,15 @@
 {% elif tab=='roasting' %}
 <section class="split"><article class="stack">{{heading('Roasting','New batch','roasting')}}{{roast_form()}}</article>
 <article id="roast-history" class="list">{{heading('Production','Roasting history')}}
-{% for r in batches if r.status!='roasting' %}{{roast_card(r)}}{% else %}{{empty('roasting','No completed batches yet','Complete an active roast to review it here.' if batches else 'Start a batch above to track roasting time and yield.')}}{% endfor %}</article></section>
+{% set history = batches|rejectattr('status','equalto','roasting')|list %}
+{% if history %}
+<div class="roast-history-scroll" role="region" aria-label="Roasting history" tabindex="0">
+  {% for r in history %}{{roast_card(r)}}{% endfor %}
+</div>
+{% else %}
+  {{empty('roasting','No completed batches yet','Complete an active roast to review it here.' if batches else 'Start a batch above to track roasting time and yield.')}}
+{% endif %}
+</article></section>
 {% elif tab=='billing' %}
 {% set amounts=namespace(open=0,late=0,count=0) %}
 {% for i in bills if i.due_now>0 %}

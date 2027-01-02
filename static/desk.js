@@ -23,7 +23,7 @@ if (search) {
  const feedback = document.createElement('div');
  feedback.className = 'search-status';
  feedback.setAttribute('role','status');
- feedback.hidden = true;
+ feedback.textContent = '';
  (search.closest('.ledger-heading') || search).after(feedback);
  const stage = document.getElementById('stage-filter');
  function filterRows() {
@@ -33,9 +33,21 @@ if (search) {
      el.hidden = (stage?.value && stage.value !== el.dataset.stage) || !el.textContent.toLowerCase().includes(query);
      if(!el.hidden) count++;
    }
-   feedback.hidden = !query && !stage?.value;
+   if (!query && !stage?.value) { feedback.textContent=''; return; }
    feedback.textContent = count ? count + (count===1?' match':' matches') :
-     'No matches. Try another name or number.';
+     'No matches. ';
+   if (!count) {
+     const reset = document.createElement('button');
+     reset.type = 'button';
+     reset.textContent = 'Clear filters';
+     reset.onclick = () => {
+       search.value = '';
+       if (stage) stage.value = '';
+       filterRows();
+       search.focus();
+     };
+     feedback.append(reset);
+   }
  }
  search.addEventListener('input',filterRows);
  stage?.addEventListener('change',filterRows);

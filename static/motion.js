@@ -93,6 +93,7 @@
     if (!pending) return;
     clearTimeout(pending.timer);
     clearTimeout(pending.timeout);
+    pending.undo?.();
     pending.button.removeAttribute('aria-busy');
     pending = null;
   }
@@ -106,12 +107,32 @@
     reset();
     const button = event.submitter || form.querySelector('button:not([type=button])');
     if (!button) return;
+    let undo;
+    // Preview packing only. The server still validates quantities and decides the final stage.
+    if (form.getAttribute('action') === '/do/advance' && button.value === 'packed') {
+      const mark = form.closest('tr')?.querySelector('mark');
+      if (mark) {
+        const old = mark.textContent;
+        const label = button.textContent;
+        mark.textContent = 'packed';
+        mark.classList.add('preview-pack');
+        button.textContent = 'Saving packing status…';
+        undo = () => {
+          mark.textContent = old;
+          mark.classList.remove('preview-pack');
+          button.textContent = label;
+        };
+        queueMicrotask(() => { if (event.defaultPrevented) reset(); });
+      }
+    }
     pending = {
-      form,button,
+      form,button,undo,
       timer:setTimeout(() => button.setAttribute('aria-busy','true'),120),
       timeout:setTimeout(reset,30000)
     };
   });
+  window.navigation?.addEventListener('navigateerror', reset);
+  window.addEventListener('keydown', e => { if(e.key==='Escape' && pending?.undo) reset(); });
   window.addEventListener('pageshow', reset);
   window.addEventListener('pagehide', reset);
 })();

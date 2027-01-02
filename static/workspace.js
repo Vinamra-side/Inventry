@@ -51,7 +51,38 @@
  const root=document.getElementById("analytics")
  if(root){
   const shadow=root.attachShadow({mode:'open'})
-  shadow.innerHTML='<link rel="stylesheet" href="/static/chart.css?v=saiko27"><div id="saiko-dashboard-root"></div><div id="dashboard-fallback"></div>'
+  shadow.innerHTML='<link rel="stylesheet" href="/static/chart.css?v=saiko27"><div id="saiko-dashboard-root" hidden></div><div id="dashboard-fallback"><slot></slot></div>'
+  const mount=shadow.getElementById('saiko-dashboard-root')
+  const fallback=shadow.getElementById('dashboard-fallback')
+  const css=shadow.querySelector('link')
+  const failure=root.querySelector('.chart-failed')
+  const placeholder=root.querySelector('.saiko-skeleton')
+  let styled=false
+  const fail=()=>{
+    mount.hidden=true
+    fallback.hidden=false
+    placeholder.hidden=true
+    failure.hidden=false
+  }
+  failure.querySelector('button').onclick=()=>location.reload()
+  const reveal=()=>{
+    if (!mount.firstElementChild || !styled) return
+    clearTimeout(timeout)
+    mount.hidden=false
+    fallback.hidden=true
+  }
+  const timeout=setTimeout(fail,15000)
+  css.onload=()=>{styled=true;reveal()}
+  css.onerror=fail
+  if(css.sheet) styled=true
+  new MutationObserver(()=>{
+    if (!mount.firstElementChild && !mount.hidden) fail()
+    else reveal()
+  }).observe(mount,{childList:true})
+  // React hides its fallback on mount. Keep the placeholder until its stylesheet is ready.
+  new MutationObserver(()=>{
+    if (fallback.hidden && mount.hidden) fallback.hidden=false
+  }).observe(fallback,{attributes:true,attributeFilter:['hidden']})
   new MutationObserver(()=>{
    const sheet=shadow.querySelector('dialog')
    if(!sheet||sheet.querySelector('.jump-order'))return
@@ -64,6 +95,7 @@
    sheet.firstElementChild.append(link)
   }).observe(shadow,{childList:true,subtree:true})
   const script=document.createElement('script')
+  script.onerror=fail
   script.src='/static/dashboard.js?v=saiko27'
   document.body.append(script)
  }

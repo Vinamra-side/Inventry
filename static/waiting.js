@@ -3,16 +3,44 @@
   if (!panel?.showModal) return;
   const title = panel.querySelector('h2');
   const text = panel.querySelector('p');
-  let short, long;
+  const skeleton = document.getElementById('page-loading');
+  const workspace = document.getElementById('workspace');
+  let short, long, delay, undo;
+  function restore() {
+    clearTimeout(delay);
+    if (skeleton) skeleton.hidden = true;
+    workspace?.removeAttribute('aria-busy');
+    undo?.();
+    undo = null;
+  }
   function clear() {
+    restore();
     clearTimeout(short);
     clearTimeout(long);
     if (panel.open) panel.close();
   }
   function watch(event, saving) {
     clear();
+    if (skeleton && !saving) {
+      const link = event.target.closest('a');
+      if (link?.matches('#sidebar nav a')) {
+        const old = document.querySelector('#sidebar nav [aria-current]');
+        old?.removeAttribute('aria-current');
+        link.setAttribute('aria-current','page');
+        undo = () => {
+          link.removeAttribute('aria-current');
+          old?.setAttribute('aria-current','page');
+        };
+      }
+      delay = setTimeout(() => {
+        if (event.defaultPrevented) return clear();
+        workspace.setAttribute('aria-busy','true');
+        skeleton.hidden = false;
+      }, 160);
+    }
     short = setTimeout(() => {
       if (event.defaultPrevented) return;
+      restore();
       title.textContent = saving ? 'Still processing' : 'Still loading';
       text.textContent = saving ? 'Please wait for confirmation before submitting again.' :
         'This page is taking a little longer than usual. It will open automatically when ready.';
@@ -25,6 +53,9 @@
       }, 8200);
     }, 1800);
   }
+  panel.addEventListener('cancel', clear);
+  window.addEventListener('keydown', event => { if (event.key === 'Escape') clear(); });
+  window.navigation?.addEventListener('navigateerror', clear);
   panel.querySelector('button').addEventListener('click', clear);
   window.addEventListener('pagehide', clear);
   window.addEventListener('pageshow', clear);

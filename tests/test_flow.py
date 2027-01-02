@@ -453,6 +453,17 @@ class Flow(unittest.TestCase):
         self.post("direct_invoice", customer=2, fail=True, **dict(args, franchise=2))
         self.assertEqual(self.scalar("select count(*) from customers where b=2"), 0)
 
+    def test_loading_and_empty_states(self):
+        self.login("ops")
+        stock = self.c.get("/?tab=inventory").data
+        self.assertIn(b'id="page-loading" hidden', stock)
+        self.assertIn(b'Ask a franchise admin', stock)
+        self.assertNotIn(b'id="analytics"', stock)
+        self.assertIn(b'Start a batch above', self.c.get("/?tab=roasting").data)
+        self.login("sales")
+        self.assertIn(b'Loading analytics', self.c.get("/").data)
+        self.assertIn(b'Create an order to reserve stock', self.c.get("/?tab=orders").data)
+
     def test_workspace_views(self):
         self.seed()
         self.post("order", customer=1, product=2, qty=2, price=100,

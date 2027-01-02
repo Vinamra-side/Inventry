@@ -334,6 +334,24 @@ class Flow(unittest.TestCase):
         self.post("complete_roast", id=1)
         self.assertNotIn(b"data-running=", self.c.get("/?tab=roasting").data)
 
+    def test_roast_snapshot_access_and_lifecycle(self):
+        path = "/api/roasts/active"
+        self.assertEqual(app.test_client().get(path).status_code, 302)
+        self.seed()
+        self.login("ops")
+        self.post("start_roast", src=1, dest=2, qty=1)
+        res = self.c.get(path)
+        self.assertEqual(res.json["running"], {"1":self.scalar("select start from batches")})
+        self.assertEqual(res.headers["Cache-Control"], "no-store")
+        self.assertNotIn("Set-Cookie", res.headers)
+        self.login("owner")
+        self.assertEqual(self.c.get(path).json["running"], {})
+        self.login("sales")
+        self.assertEqual(self.c.get(path).status_code, 403)
+        self.login("ops")
+        self.post("complete_roast", id=1)
+        self.assertEqual(self.c.get(path).json["running"], {})
+
     def test_notification_access(self):
         for user in ("ops", "owner"):
             first = self.login(user)

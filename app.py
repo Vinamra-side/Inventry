@@ -5,6 +5,7 @@ from pathlib import Path
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from functools import wraps
+from flask.sessions import SecureCookieSessionInterface
 from flask import (
     Flask,
     g,
@@ -44,7 +45,16 @@ def session_key():
     return key.read_bytes()
 
 
+class SaikoSessionInterface(SecureCookieSessionInterface):
+    def should_set_cookie(self, app, session):
+        # Background timer checks must not prolong a login or overwrite a newer session.
+        if request.endpoint == "roast_snapshot":
+            return False
+        return super().should_set_cookie(app, session)
+
+
 app = Flask(__name__)
+app.session_interface = SaikoSessionInterface()
 register_errors(app)
 app.config.update(
     SECRET_KEY=session_key(),
@@ -255,7 +265,7 @@ def guard():
                 session["operating_location"]=location
             else:
                 session.pop("operating_location",None)
-        if not location and request.endpoint not in ("dashboard","logout","do_account","do_change_password","do_branch"):
+        if not location and request.endpoint not in ("dashboard","roast_snapshot","logout","do_account","do_change_password","do_branch"):
             abort(403)
     elif account["id"] is None or (request.args.get("location") and request.args["location"] != str(account["id"])):
         abort(403)
@@ -1199,6 +1209,23 @@ TABS = {
 }
 
 
+def active_roasts(location):
+    return rows(f"""
+            select id,b,start from batches where operator=:uid and status='roasting'
+              and (:loc is null or b=:loc) and b not in ({REMOVED_BRANCHES})
+            order by start desc,id desc
+        """, dict(uid=g.u["id"],loc=location))
+
+
+@app.get("/api/roasts/active")
+def roast_snapshot():
+    if not g.ops:
+        abort(403)
+    active = active_roasts(None if g.role == "owner" else g.b)
+    return {"user": str(g.u["id"]), "now": int(time.time()),
+            "running": {str(r["id"]): r["start"] for r in active}}
+
+
 @app.get("/")
 def dashboard():
     if request.args.get("tab") == "customers":
@@ -1266,11 +1293,7 @@ def dashboard():
         group by branches.id order by branches.name
     """,dict(loc=alert_location,sales=g.sales,ops=g.ops,today=today))
     if g.ops and tab != "roasting" and any(n["running"] for n in context["notices"]):
-        context["my_timers"] = rows(f"""
-            select id,b,start from batches where operator=:uid and status='roasting'
-              and (:loc is null or b=:loc) and b not in ({REMOVED_BRANCHES})
-            order by start desc,id desc
-        """, dict(uid=g.u["id"],loc=alert_location))
+        context["my_timers"] = active_roasts(alert_location)
     if tab == "account":
         return render_template("desk.html",roles=ROLE_NAMES,compare=g.b is None,**context)
     key = view or ("movements" if audit else tab)

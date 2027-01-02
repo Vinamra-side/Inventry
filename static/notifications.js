@@ -119,7 +119,7 @@
     try {
       const reg = await getWorker();
       await reg.showNotification('Saiko · Test notification', {
-        body:'Roast start alerts are enabled on this device.',
+        body:'Roast alerts are on. Elapsed time updates while Saiko is running.',
         tag:'saiko-test-' + user, icon:'/static/app-icon-192.png', data:{user}
       });
       render('Test sent to your browser. If it did not appear, check notification settings on your phone and in your browser.');
@@ -132,6 +132,102 @@
     result.textContent = text;
     result.hidden = !text;
   }
+  function showElapsed(reg, data, start, now, quiet) {
+    const seconds = Math.max(0, Math.floor((now - start) / 1000));
+    const elapsed = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map(v => String(v).padStart(2, '0')).join(':');
+    const time = ms => new Date(ms).toLocaleTimeString();
+    return reg.showNotification('Roast #' + data.id + ' · ' + elapsed + ' elapsed', {
+      body: 'As of ' + time(now) + ' · Started ' + time(start) + '. Tap for live timer.',
+      tag: tag(data.id), timestamp: now, requireInteraction: true,
+      ...(quiet ? {silent: true, renotify: false} : {}),
+      icon: '/static/app-icon-192.png', data: {...data, checked: now}
+    });
+  }
+
+  // Replace only alerts still present. Never recreate a dismissed alert on a timer tick.
+  let refreshing = false;
+  let wake;
+  let paused = false;
+  async function refreshElapsed() {
+    if (refreshing || paused || !available || !timers.length ||
+        !timers.some(t => enabled(prefix + t.dataset.location))) return;
+    refreshing = true;
+    let again = true;
+    try {
+      const reg = await navigator.serviceWorker.getRegistration(workerURL);
+      if (!reg?.getNotifications) { again = false; return; }
+      const locations = new Map(timers.map(t => [t.dataset.running, prefix + t.dataset.location]));
+      const alerts = async () => (await reg.getNotifications()).filter(n =>
+        n.data?.user === user && locations.has(n.data.id) && n.tag === tag(n.data.id));
+      const current = await alerts();
+      if (!current.length) { again = false; return; }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12000);
+      let snapshot;
+      try {
+        const response = await fetch('/api/roasts/active', {
+          cache: 'no-store', redirect: 'manual', signal: controller.signal
+        });
+        if (response.type === 'opaqueredirect' || [401,403].includes(response.status)) {
+          current.forEach(n => n.close());
+          again = false;
+          return;
+        }
+        if (!response.ok) return;
+        snapshot = await response.json();
+      } finally { clearTimeout(timeout); }
+      if (paused || !Number.isSafeInteger(snapshot.now) || !snapshot.running) return;
+      again = false;
+      for (const n of await alerts()) {
+        const id = n.data.id;
+        const start = snapshot.running[id];
+        if (snapshot.user !== user || !Number.isSafeInteger(start) || !enabled(locations.get(id))) {
+          n.close();
+          continue;
+        }
+        again = true;
+        const now = snapshot.now * 1000;
+        if (now - (n.data.checked || 0) >= 60000) {
+          await showElapsed(reg, n.data, start * 1000, now, true);
+        }
+      }
+    } catch {
+      // Keep the last timestamped reading if offline. No invented elapsed values.
+    } finally {
+      refreshing = false;
+      if (again && !paused) scheduleRefresh();
+    }
+  }
+  function scheduleRefresh(delay = 60000) {
+    clearTimeout(wake);
+    if (timers.length && available && !paused) wake = setTimeout(refreshElapsed, delay);
+  }
+
+  // Changing pages should not restart the one-minute interval.
+  async function resumeUpdates() {
+    if (!timers.some(t => enabled(prefix + t.dataset.location))) return;
+    scheduleRefresh();
+    const reg = await navigator.serviceWorker.getRegistration(workerURL);
+    if (!reg?.getNotifications || paused) return;
+    const now = Number(timers[0].closest('[data-server-now]').dataset.serverNow) * 1000;
+    const active = new Set(timers.map(t => tag(t.dataset.running)));
+    let delay = 60000;
+    for (const n of await reg.getNotifications()) {
+      if (n.data?.user !== user || !active.has(n.tag)) continue;
+      delay = Math.min(delay, Math.max(0, (n.data.checked || 0) + 60000 - now));
+    }
+    scheduleRefresh(delay);
+  }
+  window.addEventListener('pagehide', () => { paused = true; clearTimeout(wake); });
+  window.addEventListener('pageshow', event => {
+    paused = false;
+    if (event.persisted) refreshElapsed();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshElapsed();
+  });
+
   async function sync() {
     if (!supported || Notification.permission !== 'granted') {
       if (timers.length && chosen() === 'on') report(blocked);
@@ -156,15 +252,12 @@
       const reg = await getWorker();
       if (!enabled(locationKey) || Number(read(latestKey)) >= Number(id)) continue;
       const stamp = Number(timer.querySelector('[data-start]').dataset.start)*1000;
-      const started = new Date(stamp).toLocaleTimeString();
-      await reg.showNotification('Saiko · Roast #' + id, {
-        body:'Started at '+started+'. Tap to view the live timer.',
-        tag:tag(id), timestamp:stamp, requireInteraction:true, icon:'/static/app-icon-192.png',
-        data:{id,branch,user}
-      });
+      const now = Number(timer.closest('[data-server-now]').dataset.serverNow) * 1000;
+      await showElapsed(reg, {id, branch, user}, stamp, now, false);
       save(latestKey,id);
     }
     report('');
+    resumeUpdates().catch(() => scheduleRefresh());
   }
   let syncing = false;
   let retry;

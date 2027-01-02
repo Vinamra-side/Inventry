@@ -156,13 +156,13 @@
 <script defer src="/static/roast.js?v=3"></script>
 {% endif %}
 {% if g.ops and (my_timers or g.offer_notifications or tab=='account' or (tab=='roasting' and not compare)) %}
-<script defer src="/static/notifications.js?v=2" data-user="{{g.u.id}}" data-branch="{{g.b or ''}}" data-owner="{{1 if g.role=='owner' else 0}}"></script>
+<script defer src="/static/notifications.js?v=3" data-user="{{g.u.id}}" data-branch="{{g.b or ''}}" data-owner="{{1 if g.role=='owner' else 0}}"></script>
 
 {% if g.offer_notifications %}
 <dialog id="notification-offer" aria-labelledby="notification-title" aria-describedby="notification-info">
   <div class="notification-symbol">{{icon('bell')}}</div>
   <h2 id="notification-title">Enable roast notifications?</h2>
-  <p id="notification-info">Get a start-time alert on this device when you begin a roast. You can change this later in Account settings.</p>
+  <p id="notification-info">Get a roast start alert and quiet elapsed-time updates on this device. You can change this later in Account settings.</p>
   <p data-notice role="status"></p>
   <button type="button" data-enable>Enable notifications</button>
   <button type="button" data-dismiss>Not now</button>
@@ -189,7 +189,7 @@
   <div><h2>Notifications</h2>
     <button type="button" role="switch" aria-checked="false" aria-label="Roast notifications" aria-describedby="setting-note" disabled><span>Off</span></button>
   </div>
-  <p>Get a notification on this device when you start a roast.</p>
+  <p>Get a start alert and silent updates about once a minute while Saiko is running. Updates may pause when your phone locks or the browser sleeps.</p>
   <button type="button" id="test-roast-alert" hidden>Send test notification</button>
   <p id="setting-note" data-notice role="status"></p>
 </section>

@@ -20,13 +20,21 @@
 #notification-settings {padding:16px 0;border-block:1px solid var(--border)}
 #notification-settings>div {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #notification-settings h2 {margin:0}
-#notification-settings button {
+#notification-settings [role=switch] {
   display:flex;align-items:center;justify-content:space-between;flex:none;
   width:88px;min-height:44px;padding:8px 12px;border-radius:24px;
   background:var(--border);color:var(--ink);font-weight:700;
 }
-#notification-settings button::before {content:"";width:24px;height:24px;background:currentColor;border-radius:50%}
-#notification-settings button[aria-checked=true] {flex-direction:row-reverse;background:#a52068;color:white}
-#notification-settings button:disabled,#notification-offer button:disabled {opacity:.65;cursor:default}
+#notification-settings [role=switch]::before {content:"";width:24px;height:24px;background:currentColor;border-radius:50%}
+#notification-settings [role=switch][aria-checked=true] {flex-direction:row-reverse;background:#a52068;color:white}
+#notification-settings [role=switch]:disabled,#notification-offer button:disabled {opacity:.65;cursor:default}
 .roast-strip {display:flex;gap:8px;overflow-x:auto;grid-column:1/-1;max-width:100%;margin-bottom:16px}
 .roast-strip a {display:flex;align-items:center;flex:none;gap:8px;min-height:48px;padding:0 16px;border-radius:24px;background:var(--green);color:var(--success);font-weight:700;font-variant-numeric:tabular-nums}
+
+#notification-settings #test-roast-alert {width:auto;min-height:44px;background:var(--soft);color:var(--accent);padding:8px 16px}
+#notification-settings #test-roast-alert[hidden]{display:none}
+#workspace .roast-strip {position:sticky;top:76px;z-index:3;scrollbar-width:thin}
+#workspace .roast-strip a {background:var(--green);color:var(--success)}
+#workspace .roast-strip a strong {white-space:nowrap;font-variant-numeric:tabular-nums}
+#workspace.roasting:has(.roast-strip) .batch{scroll-margin-top:144px}
+@media(max-width:960px){#workspace .roast-strip{top:68px}}

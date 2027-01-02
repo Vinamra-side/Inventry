@@ -1,11 +1,14 @@
 (() => {
-  const cards = [...document.querySelectorAll('.live-roast')];
-  const branch = document.querySelector('#workspace').dataset.location;
+  const timers = [...document.querySelectorAll('.roast-strip [data-running]')];
+  const result = document.querySelector('#alert-result');
+  const test = document.getElementById('test-roast-alert');
   const workerURL = '/static/roast-worker.js';
   const supported = 'Notification' in window && 'serviceWorker' in navigator &&
     'ServiceWorkerRegistration' in window && 'showNotification' in ServiceWorkerRegistration.prototype;
   const tag = id => 'saiko-roast-' + id;
   async function getWorker() {
+    const existing = await navigator.serviceWorker.getRegistration(workerURL);
+    if (existing?.active?.scriptURL === new URL(workerURL,location.href).href) return existing;
     const registration = await navigator.serviceWorker.register(workerURL);
     if (registration.active) return registration;
     const worker = registration.installing || registration.waiting;
@@ -46,8 +49,11 @@
     catch { return []; }
   }
   const chosen = () => read(key) || read(localKey);
-  const enabled = () => available && Notification.permission === 'granted' && chosen() === 'on';
-  const blocked = 'Allow notifications for Saiko in your device or browser settings, then try again.';
+  const enabled = locationKey => available && Notification.permission === 'granted' &&
+    (read(key) || read(locationKey)) === 'on';
+  const blocked = /Android/i.test(navigator.userAgent) ?
+    'Allow notifications for this site in Chrome and for Chrome or Saiko in Android Settings. Then reopen Saiko.' :
+    'Allow notifications for Saiko in your device or browser settings, then try again.';
   const failed = 'Could not save notifications. Check your browser permissions and try again.';
   let busy = false;
   function render(note = '') {
@@ -55,6 +61,7 @@
     const mixed = legacyChoices().some(k => read(k) === 'on');
     const subscribed = read(key) === 'on' || mixed;
     const on = available && Notification.permission === 'granted' && subscribed;
+    if (test) test.hidden = !on;
     if (toggle) {
       toggle.setAttribute('aria-checked', String(on));
       toggle.querySelector('span').textContent = on ? 'On' : 'Off';
@@ -95,6 +102,7 @@
         }
         if (!save(key, turnOff ? 'off' : 'on')) throw new Error();
         offer?.close();
+        if (!turnOff) runSync();
         if (turnOff) {
           navigator.serviceWorker.getRegistration(workerURL).then(async reg => {
             if (reg?.getNotifications) for (const n of await reg.getNotifications()) {
@@ -106,28 +114,71 @@
       finally { busy = false; render(note); }
     };
   }
-  if (!document.querySelector('#workspace.roasting') || !supported || Notification.permission !== 'granted') return;
+  if (test) test.onclick = async () => {
+    test.disabled = true;
+    try {
+      const reg = await getWorker();
+      await reg.showNotification('Saiko · Test notification', {
+        body:'Roast start alerts are enabled on this device.',
+        tag:'saiko-test-' + user, icon:'/static/app-icon-192.png', data:{user}
+      });
+      render('Test sent to your browser. If it did not appear, check notification settings on your phone and in your browser.');
+    } catch { render(blocked); }
+    finally { test.disabled = false; }
+  };
+
+  function report(text) {
+    if (!result) return;
+    result.textContent = text;
+    result.hidden = !text;
+  }
   async function sync() {
-    const latestKey = localKey + '-latest';
-    const idOf = card => card.querySelector('[data-batch]').dataset.batch;
-    const pending = cards.filter(card => card.dataset.own === '1' &&
-      Number(idOf(card)) > Number(read(latestKey))).sort((a,b) => Number(idOf(a))-Number(idOf(b)));
-    const reg = enabled() && pending.length ? await getWorker() : await navigator.serviceWorker.getRegistration(workerURL);
-    if (!reg) return;
-    for (const card of pending) {
-      if (!enabled()) break;
-      const id = idOf(card);
-      const stamp = Number(card.querySelector('[data-start]').dataset.start)*1000;
+    if (!supported || Notification.permission !== 'granted') {
+      if (timers.length && chosen() === 'on') report(blocked);
+      return;
+    }
+    const finished = new Set([...document.querySelectorAll('.batch .timer:not([data-end=""])')]
+      .map(el => tag(el.closest('.batch').dataset.batch)));
+    if (finished.size) {
+      navigator.serviceWorker.getRegistration(workerURL).then(async reg => {
+        if (reg?.getNotifications) for (const n of await reg.getNotifications()) {
+          if (finished.has(n.tag)) n.close();
+        }
+      }).catch(() => {});
+    }
+    const pending = timers.slice().sort((a,b) => Number(a.dataset.running)-Number(b.dataset.running));
+    for (const timer of pending) {
+      const id = timer.dataset.running;
+      const branch = owner === '1' ? timer.dataset.location : '';
+      const locationKey = prefix + timer.dataset.location;
+      const latestKey = locationKey + '-latest';
+      if (!enabled(locationKey) || Number(read(latestKey)) >= Number(id)) continue;
+      const reg = await getWorker();
+      if (!enabled(locationKey) || Number(read(latestKey)) >= Number(id)) continue;
+      const stamp = Number(timer.querySelector('[data-start]').dataset.start)*1000;
+      const started = new Date(stamp).toLocaleTimeString();
       await reg.showNotification('Saiko · Roast #' + id, {
-        body:'Started at '+new Date(stamp).toLocaleTimeString()+'. Tap to view the timer.',
+        body:'Started at '+started+'. Tap to view the live timer.',
         tag:tag(id), timestamp:stamp, requireInteraction:true, icon:'/static/app-icon-192.png',
         data:{id,branch,user}
       });
       save(latestKey,id);
     }
-    if (!reg.getNotifications) return;
-    const finished = new Set([...document.querySelectorAll('.batch .timer:not([data-end=""])')].map(el => tag(el.closest('.batch').dataset.batch)));
-    for (const n of await reg.getNotifications()) if (finished.has(n.tag)) n.close();
+    report('');
   }
-  sync().catch(() => {}); // The in-app timer remains available offline.
+  let syncing = false;
+  let retry;
+  async function runSync(retried = false) {
+    if (syncing) return;
+    clearTimeout(retry);
+    syncing = true;
+    try { await sync(); }
+    catch {
+      report('Could not send the roast alert. Check Account settings and send a test notification.');
+      if (!retried) retry = setTimeout(() => runSync(true), 2500);
+    } finally { syncing = false; }
+  }
+  runSync();
+  window.addEventListener('online', () => runSync());
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) runSync(); });
 })();

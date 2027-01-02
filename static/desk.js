@@ -1,4 +1,5 @@
 const all = s => document.querySelectorAll(s);
+(() => {
 const clocks = [...all('[data-start]')];
 const live = clocks.filter(el => !el.dataset.end);
 const serverNow = Number(document.querySelector('[data-server-now]')?.dataset.serverNow);
@@ -15,6 +16,7 @@ if (live.length) {
  document.addEventListener('visibilitychange', () => tick(live));
  window.addEventListener('pageshow', () => tick(live));
 }
+})();
 const search = document.querySelector('#search');
 if (search) {
  const records = [...all('[data-search]')];
@@ -359,4 +361,3 @@ if (catalog) {
  };
  filterStock();
 }
-

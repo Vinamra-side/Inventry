@@ -321,6 +321,19 @@ class Flow(unittest.TestCase):
         self.assertEqual(self.scalar("select count(*) from photos where batch=2"),1)
         self.assertEqual(self.scalar("select status from batches where id=1"),"roasting")
 
+    def test_active_clock_and_alert_recovery(self):
+        self.seed()
+        self.login("ops")
+        self.post("start_roast", src=1, dest=2, qty=1)
+        for tab in ("roasting", "account", "inventory", "overview"):
+            page = self.c.get("/?tab=" + tab).data
+            self.assertIn(b'data-running="1"', page)
+            self.assertRegex(page, rb'data-end="">[0-9]{2}:[0-9]{2}:[0-9]{2}</strong>')
+            self.assertIn(b"/static/notifications.js", page)
+        self.assertIn(b"Send test notification", self.c.get("/?tab=account").data)
+        self.post("complete_roast", id=1)
+        self.assertNotIn(b"data-running=", self.c.get("/?tab=roasting").data)
+
     def test_notification_access(self):
         for user in ("ops", "owner"):
             first = self.login(user)

@@ -1232,7 +1232,7 @@ def dashboard():
     audit = tab == "inventory" and request.args.get("view") == "history"
     delivery = tab == "orders" and request.args.get("view") == "deliveries"
     queries = {}
-    context = dict(sales_home=sales_home,view=view, tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
+    context = dict(roast_now=int(time.time()), sales_home=sales_home,view=view, tab=tab, today=today, branches=[], bills=[], products=[], orders=[])
 
     def read(key, sql, args=None):
         queries[key] = (sql, (g.b,) if args is None else args)
@@ -1487,6 +1487,9 @@ def dashboard():
         context["stock_preview"] = sorted(
             context["products"], key=lambda p: (p["stock"]-p["held"] > p["minimum"], p["stock"]-p["held"])
         )[:6]
+    if tab == "roasting" and not compare:
+        context["my_timers"] = [r for r in context["batches"]
+                                if r["status"] == "roasting" and r["operator"] == g.u["id"]]
     context["net"] = net
     return render_template("desk.html", roles=ROLE_NAMES, assignable=assignable(), **context)
 
